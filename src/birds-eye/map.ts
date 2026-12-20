@@ -5,6 +5,20 @@ import { GeoJSONSource, Map } from 'mapbox-gl';
 import { RootLayerIDs, SubLayerIDs } from './constants';
 import { Lifer } from './api';
 
+/** Location and species names come from eBird and from the uploaded CSV: never trust them as HTML. */
+function escapeHtml(text: unknown): string {
+  return String(text ?? '').replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ]!
+  );
+}
+
+const hotspotUrl = (locationId: unknown) =>
+  `https://ebird.org/hotspot/${encodeURIComponent(String(locationId ?? ''))}/`;
+
 export function addSourceAndLayer(
   mapRef: Map,
   sourceId: RootLayerIDs,
@@ -367,9 +381,9 @@ export function addSourceAndLayer(
 
         const html = [
           '<div class=hotspot-popup-container>',
-          `<h4>${locationName}</h4>`,
+          `<h4>${escapeHtml(locationName)}</h4>`,
           `<p>${checklistCount} average weekly checklists</p>`,
-          `<a class=ebird-hotspot-link href="https://ebird.org/hotspot/${locationId}/" target="_blank">View on eBird ↗</a>`,
+          `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
           '</div>',
         ].join('\n');
 
@@ -384,11 +398,11 @@ export function addSourceAndLayer(
 
         const html = [
           '<div class=hotspot-popup-container>',
-          `<h4>${locationName}</h4>`,
+          `<h4>${escapeHtml(locationName)}</h4>`,
           `<p>Likely common species: ${likelySpeciesCount}</p>`,
           `<p>Standard error: ${stdError.toFixed(2)}</p>`,
-          `<p>Uncommon species: ${properties.uncommon_species_count || 0}</p>`,
-          `<a class=ebird-hotspot-link href="https://ebird.org/hotspot/${locationId}/" target="_blank">View on eBird ↗</a>`,
+          `<p>Uncommon species: ${properties.likely_uncommon_species_count || 0}</p>`,
+          `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
           '</div>',
         ].join('\n');
 
@@ -399,14 +413,14 @@ export function addSourceAndLayer(
 
         const html: string[] = [
           '<div class=hotspot-popup-container >',
-          `<a class=ebird-hotspot-link href="https://ebird.org/hotspot/${lifers[0].location_id}/" target="_blank">eBird↗</a>`,
+          `<a class=ebird-hotspot-link href="${hotspotUrl(lifers[0].location_id)}" target="_blank" rel="noreferrer">eBird↗</a>`,
         ];
         lifers
           // sort by most recent
           .sort((a: Lifer, b: Lifer) => {
             return new Date(b.date).getTime() - new Date(a.date).getTime();
           })
-          .map((lifer: Lifer) => {
+          .forEach((lifer: Lifer) => {
             const date = new Date(lifer.date);
             const localeDate = date.toLocaleDateString(undefined, {
               year: 'numeric',
@@ -414,7 +428,9 @@ export function addSourceAndLayer(
               day: '2-digit',
             });
 
-            html.push(`<div>${localeDate} - ${lifer.common_name} </div>`);
+            html.push(
+              `<div>${localeDate} - ${escapeHtml(lifer.common_name)} </div>`
+            );
           });
         html.push('</div>');
 

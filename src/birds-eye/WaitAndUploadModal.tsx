@@ -8,14 +8,18 @@ export const WaitAndUploadModal = ({
   onClose,
   onUploadComplete,
   canClose,
+  notice,
 }: {
   showModal: boolean;
   onClose: () => void;
   onUploadComplete: (key: string, homeLocation?: HomeLocationInfo) => void;
   canClose: boolean;
+  /** Shown above the upload prompt, e.g. why the CSV is being asked for again. */
+  notice?: string;
 }) => {
   const [healthCheck, setHealthCheck] = useState<boolean | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState(false);
 
   useEffect(() => {
     // Only check health when modal is actually shown
@@ -25,11 +29,19 @@ export const WaitAndUploadModal = ({
   }, [showModal, healthCheck]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      setUploading(true);
-      const { key, home_location } = await uploadCsv(e.target.files[0]);
-      setUploading(false);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setUploadError(false);
+    try {
+      const { key, home_location } = await uploadCsv(file);
       onUploadComplete(key, home_location);
+    } catch (error) {
+      console.error('Upload error:', error);
+      setUploadError(true);
+    } finally {
+      setUploading(false);
+      e.target.value = ''; // so choosing the same file again fires onChange
     }
   };
 
@@ -67,7 +79,14 @@ export const WaitAndUploadModal = ({
             https://ebird.org/downloadMyData
           </a>
         </p>
+        {notice && <p>⚠️ {notice}</p>}
         <div>
+          {uploadError && (
+            <p>
+              🚨 That upload failed. Check that it is the MyEBirdData.csv from
+              your eBird export and try again.
+            </p>
+          )}
           {uploading && (
             <div>
               <BarLoader width={50} />
