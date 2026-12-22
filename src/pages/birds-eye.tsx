@@ -35,6 +35,9 @@ export default function BirdsEyePage(): ReactNode {
             left: 0;
             width: 100vw;
             height: 100vh;
+            /* the VISIBLE height: on a phone 100vh reaches under the browser's toolbars,
+               which hid the bottom sheet */
+            height: 100dvh;
             background: var(--ifm-background-color, #fff);
             z-index: 9999;
           }

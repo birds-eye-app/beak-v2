@@ -389,6 +389,7 @@ input[type='radio']:checked::before {
 @media only screen and (max-width: 768px) {
   .species-panel {
     max-height: 55vh;
+    max-height: 55dvh;
   }
 
   .species-panel.collapsed .species-detail {
@@ -744,4 +745,13 @@ select.species-region {
   .topBar select.species-region {
     margin: 8px 0 0;
   }
+}
+
+.species-status {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.species-status button {
+  margin-left: 6px;
 }
