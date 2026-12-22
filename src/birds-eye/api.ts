@@ -94,11 +94,15 @@ export type RecentObservation = {
   latitude: number;
   longitude: number;
   date: string;
-  /** known for hotspots only */
+  /**
+   * Where the sighting is. A hotspot's own place is exact; a personal location takes the
+   * nearest hotspot's (place_exact false), or stays null when no hotspot is close.
+   */
   country: string | null;
   state: string | null;
   county: string | null;
   county_name: string | null;
+  place_exact?: boolean | null;
   /** within the search radius (false: elsewhere in the same state) */
   nearby: boolean;
 };

@@ -5,7 +5,7 @@
 // map asks the backend what has been reported lately (a question with no birder in it) and
 // compares the answer with these lists locally.
 /* global indexedDB, IDBDatabase, IDBTransactionMode, IDBObjectStore, IDBRequest */
-// cspell:ignore Setophaga coronata
+// cspell:ignore Setophaga coronata Dryobates Leuconotopicus
 import Papa from 'papaparse';
 import type {
   HomeLocationInfo,
@@ -18,6 +18,12 @@ import type {
 export type Sighting = {
   /** binomial: a subspecies or form counts as its species */
   species: string;
+  /**
+   * Common name without any subspecies part. eBird renames genera most years (Hairy Woodpecker
+   * went from Dryobates to Leuconotopicus), so an export from before a rename is matched on
+   * either name.
+   */
+  name: string;
   /** eBird state/province code, e.g. `US-NY`; its prefix is the country */
   state: string;
   /** county NAME as the export gives it (eBird's API gives codes; they are matched by name) */
@@ -27,7 +33,7 @@ export type Sighting = {
 };
 
 export type LifeData = {
-  version: 1;
+  version: 2;
   loadedAt: string;
   sightings: Sighting[];
   /** the first sighting of each species, oldest first */
@@ -123,6 +129,7 @@ export function parseExport(text: string, now = new Date()): LifeData {
     if (!species) continue;
     kept.push({
       species,
+      name: plainName(r[1]),
       state: r[5],
       county: r[6],
       date,
@@ -151,6 +158,7 @@ export function parseExport(text: string, now = new Date()): LifeData {
     seen.add(key);
     sightings.push({
       species: row.species,
+      name: row.common,
       state: row.state,
       county: row.county,
       date: row.date,
@@ -171,7 +179,7 @@ export function parseExport(text: string, now = new Date()): LifeData {
   }
 
   return {
-    version: 1,
+    version: 2,
     loadedAt: now.toISOString(),
     sightings,
     lifers: [...firsts.values()].map((row) => ({
@@ -266,8 +274,10 @@ function scopeKey(scope: ListScope, place: Place): string | undefined {
     case 'state':
       return place.state || undefined;
     case 'county':
-      return place.state && place.county_name
-        ? `${place.state}|${place.county_name.toLowerCase()}`
+      // Many states and countries have no counties in eBird: there the export's county is
+      // blank and so is the sighting's, and the "county list" is the state list.
+      return place.state
+        ? `${place.state}|${(place.county_name ?? '').toLowerCase()}`
         : undefined;
   }
 }
@@ -281,7 +291,7 @@ export function buildList(
   kind: ListKind,
   scope: ListScope,
   today = new Date()
-): (species: string, place: Place) => boolean | undefined {
+): (species: string, place: Place, name?: string) => boolean | undefined {
   const have = new Map<string, Set<string>>();
   for (const s of data.sightings) {
     if (!onList(kind, s.date, today)) continue;
@@ -290,18 +300,21 @@ export function buildList(
     let set = have.get(key);
     if (!set) have.set(key, (set = new Set()));
     set.add(s.species);
+    set.add(`name:${s.name}`);
   }
-  return (species, place) => {
+  return (species, place, name) => {
     const key = scopeKey(scope, place);
     if (!key) return undefined; // cannot tell which list this place belongs to
-    return have.get(key)?.has(species) ?? false;
+    const list = have.get(key);
+    if (!list) return false;
+    return list.has(species) || (!!name && list.has(`name:${name}`));
   };
 }
 
 /**
  * The recent sightings that would be new for the chosen list, grouped by location. A sighting
- * whose county or state is unknown (a personal location) is left out of county and state
- * lists rather than guessed at.
+ * that could not be placed at all (a personal location with no hotspot near it) is left out of
+ * county, state and country lists rather than guessed at.
  */
 export function targetsFrom(
   observations: RecentObservation[],
@@ -315,7 +328,8 @@ export function targetsFrom(
   const seen = new Set<string>();
   for (const o of observations) {
     const species = speciesOf(o.scientific_name, o.common_name);
-    if (!species || has(species, o) !== false) continue;
+    if (!species || has(species, o, plainName(o.common_name)) !== false)
+      continue;
     const key = `${o.species_code}|${o.location_id}|${o.date}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -389,7 +403,7 @@ export async function loadLifeData(): Promise<LifeData | null> {
     const saved = await withStore<LifeData | undefined>('readonly', (s) =>
       s.get(KEY)
     );
-    return saved?.version === 1 ? saved : null;
+    return saved?.version === 2 ? saved : null;
   } catch (error) {
     console.warn('Could not read the saved eBird export:', error);
     return null;

@@ -10,7 +10,6 @@ import '@mapbox/mapbox-gl-geocoder/dist/mapbox-gl-geocoder.css';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import './App.css';
 
-import { Feature, GeoJsonProperties, Geometry } from 'geojson';
 import { BarLoader } from 'react-spinners';
 import { useDebounce } from 'use-debounce';
 import { SpeciesPanel, SpeciesPicker } from './SpeciesPanel';
@@ -367,6 +366,8 @@ export function BirdMap() {
   }, []);
   const [listKind, setListKind] = useState<ListKind>('life');
   const [listScope, setListScope] = useState<ListScope>('world');
+  // the targets around the map, as fetched; the list beside the map is the part in view
+  const [targets, setTargets] = useState<LocationByLiferResponse>({});
   // No export is needed to use the map. A shared species link opens on that species; a
   // returning birder opens on their life list; everyone else starts on "Find a species".
   const [activeLayerId, setActiveLayerId] = useState(() =>
@@ -527,64 +528,6 @@ export function BirdMap() {
     const markers: { [key: string]: Marker } = {};
     const markersOnScreen: { [key: string]: { [key: string]: Marker } } = {};
 
-    const updateVisibleSpecies = () => {
-      // Only update visible species for NewLifers layer
-      if (activeLayerId !== RootLayerIDs.NewLifers) return;
-
-      const source = mapRef.current?.getSource(
-        RootLayerIDs.NewLifers
-      ) as GeoJSONSource;
-      if (!source) return;
-
-      const renderedFeatures =
-        mapRef.current!.querySourceFeatures(activeLayerId);
-
-      const visibleSpeciesTemp: Lifer[] = [];
-      const clusterIdToLifers: { [key: string]: Lifer[] } = {};
-      renderedFeatures?.forEach((feature) => {
-        if (!feature.properties) return;
-        if (!!feature.properties?.cluster === true) {
-          const clusterId = feature.properties.cluster_id;
-          const point_count = feature.properties.point_count;
-
-          if (clusterIdToLifers[clusterId]) {
-            visibleSpeciesTemp.push(...clusterIdToLifers[clusterId]);
-            return;
-          }
-
-          // todo probably should cache this smartly?
-          source.getClusterLeaves(
-            clusterId,
-            point_count,
-            0,
-            function (
-              err,
-              aFeatures:
-                | Feature<Geometry, GeoJsonProperties>[]
-                | null
-                | undefined
-            ): void {
-              if (err) return;
-              if (!aFeatures) return;
-              const lifersForCluster = aFeatures
-                .flatMap((f) => {
-                  return f.properties?.lifers as Lifer[];
-                })
-                .flat();
-              clusterIdToLifers[clusterId] = lifersForCluster;
-              visibleSpeciesTemp.push(...lifersForCluster);
-            }
-          );
-        } else {
-          visibleSpeciesTemp.push(
-            ...(JSON.parse(feature.properties.lifers) as Lifer[])
-          );
-        }
-      });
-
-      setVisibleSpecies(visibleSpeciesTemp);
-    };
-
     const updateVisibleHotspots = () => {
       // Update visible hotspots for both PopularHotspots and LikelyCommonSpecies layers
       if (
@@ -685,7 +628,6 @@ export function BirdMap() {
     const onRender = () => {
       if (!map.getSource(activeLayerId) || !map.isSourceLoaded(activeLayerId))
         return;
-      updateVisibleSpecies();
       updateVisibleHotspots();
       updateMarkers();
     };
@@ -698,6 +640,31 @@ export function BirdMap() {
       Object.values(markers).forEach((marker) => marker.remove());
     };
   }, [activeLayerId, mapLoaded]);
+
+  // The species list is the targets inside the current view, straight from the data. (It used
+  // to be read back from the drawn map, which missed clustered points and counted a place once
+  // per map tile.)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || activeLayerId !== RootLayerIDs.NewLifers) return;
+    const bounds = map.getBounds();
+    if (!bounds) return;
+    const inView = Object.values(
+      filterResponseToSpecies(targets, speciesFilter)
+    )
+      .filter((place) =>
+        bounds.contains([place.location.longitude, place.location.latitude])
+      )
+      .flatMap((place) => place.lifers);
+    setVisibleSpecies(inView);
+  }, [
+    targets,
+    speciesFilter,
+    debouncedCenter,
+    debouncedZoom,
+    mapLoaded,
+    activeLayerId,
+  ]);
 
   const visibleSpeciesWithLocation = useMemo(() => {
     return groupVisibleSpeciesByLocation(debouncedVisibleSpecies);
@@ -880,6 +847,7 @@ export function BirdMap() {
     )
       .then((data) => {
         if (!data || stale) return;
+        setTargets(data);
         const lifersSource = mapRef.current?.getSource(
           RootLayerIDs.NewLifers
         ) as GeoJSONSource | undefined;

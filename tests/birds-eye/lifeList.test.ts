@@ -163,9 +163,11 @@ describe('lists', () => {
     );
   });
 
-  it('cannot place a sighting whose county is unknown', () => {
+  it('treats a state without counties as one county', () => {
     const has = buildList(data, 'life', 'county', TODAY);
-    expect(has('Cyanocitta cristata', { state: 'US-NY' })).toBeUndefined();
+    // the export's Mexican row has a county; a sighting in a county-less state does not
+    expect(has('Cyanolyca nanus', { state: 'MX-DIF' })).toBe(false);
+    expect(has('Cyanocitta cristata', {})).toBeUndefined(); // not placed at all
   });
 
   it('keeps year, month and day lists apart', () => {
@@ -221,6 +223,14 @@ describe('targets', () => {
     expect(
       Object.keys(targetsFrom([seen], data, 'year', 'state', TODAY))
     ).toEqual(['L9']);
+  });
+
+  it('knows a bird whose scientific name changed since the export', () => {
+    const renamed = recent({
+      scientific_name: 'Cyanocitta nova',
+      common_name: 'Blue Jay',
+    });
+    expect(targetsFrom([renamed], data, 'life', 'world', TODAY)).toEqual({});
   });
 
   it('leaves out sightings it cannot place rather than guessing', () => {
