@@ -7,6 +7,7 @@ const apiBaseUrl = isDevelopment
 
 export type Lifer = {
   common_name: string;
+  scientific_name?: string;
   latitude: number;
   longitude: number;
   date: string;
@@ -82,50 +83,32 @@ export const nearbyObservationsToGeoJson = (
   lifers: LocationByLiferResponse | undefined
 ) => (lifers ? lifersToGeoJson(lifers) : []);
 
-export async function fetchRegionalAndNearbyLifers(
-  latitude: number,
-  longitude: number,
-  fileId: string
-) {
-  const [regionalLifers, nearbyObservations] = await Promise.all([
-    fetchRegionalLifers(latitude, longitude, fileId),
-    fetchNearbyObservations(latitude, longitude, fileId),
-  ]);
+/** A recent sighting as the backend reports it: it knows nothing about who is asking. */
+export type RecentObservation = {
+  species_code: string;
+  common_name: string;
+  scientific_name: string;
+  taxonomic_order: number;
+  location: string;
+  location_id: string;
+  latitude: number;
+  longitude: number;
+  date: string;
+  /** known for hotspots only */
+  country: string | null;
+  state: string | null;
+  county: string | null;
+  county_name: string | null;
+  /** within the search radius (false: elsewhere in the same state) */
+  nearby: boolean;
+};
 
-  if (!regionalLifers || !nearbyObservations) {
-    return;
-  }
-
-  console.debug(
-    `[fetchRegionalAndNearbyLifers] regionalLifers: ${regionalLifers?.length}, nearbyObservations: ${Object.keys(nearbyObservations).length}`
-  );
-
-  regionalLifers.forEach((lifer) => {
-    const existingLocation = nearbyObservations[lifer.location_id];
-    if (existingLocation) {
-      // only add it if we don't already have it
-      const existingObservation = existingLocation.lifers.find(
-        // todo: maybe use a unique id?
-        (l) => l.species_code === lifer.species_code && l.date === lifer.date
-      );
-      if (!existingObservation) {
-        existingLocation.lifers.push(lifer);
-      }
-    } else {
-      nearbyObservations[lifer.location_id] = {
-        location: {
-          location_name: lifer.location,
-          latitude: lifer.latitude,
-          longitude: lifer.longitude,
-          location_id: lifer.location_id,
-        },
-        lifers: [lifer],
-      };
-    }
-  });
-
-  return nearbyObservations;
-}
+export type RecentResponse = {
+  observations: RecentObservation[];
+  state?: string | null;
+  radius_km?: number;
+  back_days?: number;
+};
 
 export function hotspotsToGeoJson(hotspots: PopularHotspot[]) {
   return hotspots.map((hotspot) => {
@@ -180,23 +163,6 @@ async function getJsonOrUndefined<T>(
   }
 }
 
-export const uploadCsv = async (file: File) => {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const response = await fetch(`${apiBaseUrl}v1/upload_lifers_csv`, {
-    method: 'POST',
-    body: formData,
-  });
-  if (!response.ok) {
-    throw new Error(`upload failed: HTTP ${response.status}`);
-  }
-  return (await response.json()) as {
-    key: string;
-    home_location?: HomeLocationInfo;
-  };
-};
-
 export const checkHealthy = async () => {
   try {
     const response = await fetch(`${apiBaseUrl}v1/health`);
@@ -207,41 +173,23 @@ export const checkHealthy = async () => {
   }
 };
 
-/**
- * The uploaded life list, grouped by location. Throws when the backend no longer has the
- * upload: it keeps uploads in memory, so a saved fileId stops working after a restart.
- */
-export const fetchLifers = (
-  latitude: number,
-  longitude: number,
-  fileId: string
-) =>
-  getJson<LocationByLiferResponse>('v1/lifers_by_location', {
+/** The latest sighting of every species near a point, plus one per species from its state. */
+export const fetchRecentNearby = (latitude: number, longitude: number) =>
+  getJsonOrUndefined<RecentResponse>('v1/recent/nearby', {
     latitude,
     longitude,
-    file_id: fileId,
   });
 
-export const fetchNearbyObservations = (
+/** Every recent place near a point for a few species (the backend takes 40 at a time). */
+export const fetchRecentSpecies = (
   latitude: number,
   longitude: number,
-  fileId: string
+  species: string[]
 ) =>
-  getJsonOrUndefined<LocationByLiferResponse>('v1/nearby_observations', {
+  getJsonOrUndefined<RecentResponse>('v1/recent/species', {
     latitude,
     longitude,
-    file_id: fileId,
-  });
-
-export const fetchRegionalLifers = (
-  latitude: number,
-  longitude: number,
-  fileId: string
-) =>
-  getJsonOrUndefined<Lifer[]>('v1/regional_new_potential_lifers', {
-    latitude,
-    longitude,
-    file_id: fileId,
+    species: species.join(','),
   });
 
 export const fetchPopularHotspots = async (

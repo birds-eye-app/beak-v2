@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import ReactModal from 'react-modal';
-import { checkHealthy, uploadCsv, HomeLocationInfo } from './api';
 import { BarLoader } from 'react-spinners';
+import { LifeData, parseExport, saveLifeData } from './lifeList';
 
 export const WaitAndUploadModal = ({
   showModal,
@@ -11,20 +11,12 @@ export const WaitAndUploadModal = ({
 }: {
   showModal: boolean;
   onClose: () => void;
-  onUploadComplete: (key: string, homeLocation?: HomeLocationInfo) => void;
+  onUploadComplete: (data: LifeData) => void;
   /** Shown above the upload prompt, e.g. why the CSV is being asked for again. */
   notice?: string;
 }) => {
-  const [healthCheck, setHealthCheck] = useState<boolean | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(false);
-
-  useEffect(() => {
-    // Only check health when modal is actually shown
-    if (showModal && healthCheck === null) {
-      checkHealthy().then(setHealthCheck);
-    }
-  }, [showModal, healthCheck]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -32,10 +24,12 @@ export const WaitAndUploadModal = ({
     setUploading(true);
     setUploadError(false);
     try {
-      const { key, home_location } = await uploadCsv(file);
-      onUploadComplete(key, home_location);
+      // read and kept in this browser: the file is not sent anywhere
+      const data = parseExport(await file.text());
+      await saveLifeData(data);
+      onUploadComplete(data);
     } catch (error) {
-      console.error('Upload error:', error);
+      console.error('Could not read the export:', error);
       setUploadError(true);
     } finally {
       setUploading(false);
@@ -66,10 +60,11 @@ export const WaitAndUploadModal = ({
       <div>
         <button onClick={onClose}>Close</button>
         <p>
-          🦉👁️ Upload your eBird data export to map your own life list: where
-          you first saw each species, and where to go for the ones you still
-          need. The rest of the map works without it. You can request an export
-          from eBird here:{' '}
+          🦉👁️ Choose your eBird data export to map your own lists: where you
+          first saw each species, and where to go for the ones you still need.
+          The file is read in this browser and stays here; it is not uploaded.
+          The rest of the map works without it. You can request an export from
+          eBird here:{' '}
           <a
             href="https://ebird.org/downloadMyData"
             target="_blank"
@@ -82,33 +77,25 @@ export const WaitAndUploadModal = ({
         <div>
           {uploadError && (
             <p>
-              🚨 That upload failed. Check that it is the MyEBirdData.csv from
-              your eBird export and try again.
+              🚨 That file could not be read. Check that it is the
+              MyEBirdData.csv from your eBird export and try again.
             </p>
           )}
           {uploading && (
             <div>
               <BarLoader width={50} />
-              <p>📡 Uploading... this might take a minute or 2.</p>
+              <p>📖 Reading your export…</p>
             </div>
           )}
-          {healthCheck === null &&
-            "🛌 Waiting to hear from the server... this might take a minute or 2 if it's starting up. (Seriously!)"}
-          {healthCheck === false &&
-            '🚨 Server is unhealthy! Please try again later.'}
-          {healthCheck === true && (
-            <>
-              <label htmlFor="file">📄 Upload your eBird export here:</label>
-              <input
-                id="file"
-                name="file"
-                type="file"
-                onChange={handleFileChange}
-                accept=".csv"
-                disabled={uploading}
-              />
-            </>
-          )}
+          <label htmlFor="file">📄 Your eBird export:</label>
+          <input
+            id="file"
+            name="file"
+            type="file"
+            onChange={handleFileChange}
+            accept=".csv"
+            disabled={uploading}
+          />
         </div>
 
         <br />
