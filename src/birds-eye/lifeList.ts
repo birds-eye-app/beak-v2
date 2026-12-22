@@ -216,6 +216,21 @@ export function lifersByLocation(data: LifeData): LocationByLiferResponse {
   return out;
 }
 
+/**
+ * The species on the life list that eBird's current taxonomy no longer has under that
+ * scientific name: renamed, split or lumped since the export was downloaded. Any at all means
+ * the export predates a taxonomy update.
+ */
+export function outdatedSpecies(
+  data: LifeData,
+  currentScientificNames: string[]
+): Lifer[] {
+  const current = new Set(currentScientificNames);
+  return data.lifers.filter(
+    (lifer) => !current.has(lifer.scientific_name ?? '')
+  );
+}
+
 // --- lists -----------------------------------------------------------------------------------
 
 const pad = (n: number) => String(n).padStart(2, '0');
