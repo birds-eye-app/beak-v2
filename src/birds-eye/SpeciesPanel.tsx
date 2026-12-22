@@ -4,6 +4,8 @@ import TextField from '@mui/material/TextField';
 import {
   cellId,
   cellLabel,
+  endemicSentence,
+  endemicTag,
   formatPercent,
   FREQUENCY_STOPS,
   Period,
@@ -177,6 +179,11 @@ export function SpeciesPicker({
   SpeciesPanelProps,
   'options' | 'selected' | 'onSelect' | 'region' | 'regions' | 'onRegion'
 >) {
+  // only the species that are special to this region: endemics and small-range birds
+  const [specialOnly, setSpecialOnly] = useState(false);
+  const special = options.filter((o) => o.endemic).length;
+  const shown =
+    specialOnly && special > 0 ? options.filter((o) => o.endemic) : options;
   return (
     <>
       {region && regions.length > 1 && (
@@ -196,7 +203,7 @@ export function SpeciesPicker({
       <Autocomplete
         className="species-picker"
         size="small"
-        options={options}
+        options={shown}
         value={selected}
         blurOnSelect="touch"
         onChange={(_, value) => onSelect(value)}
@@ -214,7 +221,14 @@ export function SpeciesPicker({
         renderOption={(optionProps, o) => (
           <li {...optionProps} key={o.code}>
             <span className="species-option">
-              <span>{o.name}</span>
+              <span>
+                {o.name}
+                {o.endemic && (
+                  <span className="species-option-tag">
+                    {endemicTag(o.endemic)}
+                  </span>
+                )}
+              </span>
               <span className="species-option-share">
                 {formatPercent(o.frequency)}
                 {o.period === 'night' ? ' 🌙' : ''}
@@ -225,7 +239,7 @@ export function SpeciesPicker({
         renderInput={(params) => (
           <TextField
             {...params}
-            placeholder={`Search ${options.length} species`}
+            placeholder={`Search ${shown.length} species`}
             aria-label="Species"
           />
         )}
@@ -235,6 +249,16 @@ export function SpeciesPicker({
         }}
         noOptionsText="No match. Sensitive species whose locations eBird withholds cannot be mapped."
       />
+      {special > 0 && (
+        <label className="species-special">
+          <input
+            type="checkbox"
+            checked={specialOnly}
+            onChange={(e) => setSpecialOnly(e.target.checked)}
+          />
+          ★ Only endemics and small-range birds ({special})
+        </label>
+      )}
     </>
   );
 }
@@ -382,6 +406,17 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
               className="species-detail"
               style={{ opacity: props.loading ? 0.5 : 1 }}
             >
+              {endemicSentence(
+                data.species.endemic ?? selected.endemic,
+                props.regions
+              ) && (
+                <p className="species-endemic">
+                  {endemicSentence(
+                    data.species.endemic ?? selected.endemic,
+                    props.regions
+                  )}
+                </p>
+              )}
               <p className="species-summary">
                 <strong>{formatPercent(data.totals.frequency)}</strong> of{' '}
                 {data.period === 'night' ? 'after-dark ' : ''}outings in{' '}

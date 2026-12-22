@@ -30,6 +30,20 @@ export type SpeciesMapRegion = {
 
 export type SpeciesMapMeta = { ready: boolean; regions?: SpeciesMapRegion[] };
 
+/**
+ * How special a species is to the region, worked out from where in the world it is recorded.
+ * Two separate things: `level` (are nearly all its records in this place?) and `range` (is its
+ * whole range small, borders ignored?). A bird of one mountain range astride a state line has a
+ * tiny range and is endemic to neither side.
+ */
+export type Endemism = {
+  level: 'endemic' | 'near' | null;
+  place: string | null; // region or country code the level refers to
+  range: 'tiny' | 'small' | null;
+  range_cells: number; // ~27 km squares holding 95 % of its records worldwide
+  country_share: number;
+};
+
 export type SpeciesOption = {
   code: string;
   name: string;
@@ -40,6 +54,7 @@ export type SpeciesOption = {
   checklists: number;
   cells: number;
   periods: Period[];
+  endemic?: Endemism | null;
 };
 
 export type SpeciesCell = {
@@ -71,6 +86,7 @@ export type SpeciesCellsResponse = {
     scientific_name: string;
     family: string | null;
     period: Period;
+    endemic?: Endemism | null;
   };
   period: Period;
   month: number; // 0 = all year
@@ -132,6 +148,56 @@ export function scaleForZoom(zoom: number): MapScale {
 /** The zoom at which a square of this scale gives way to the next finer one. */
 export const zoomInTarget = (scale: number) =>
   scale > 5 ? MID_ZOOM + 0.5 : FINE_ZOOM + 0.5;
+
+/** "MX" -> "Mexico"; a mapped region's own code ("US-NY") -> its name. */
+export function placeName(
+  code: string,
+  regions: Pick<SpeciesMapRegion, 'code' | 'name'>[] = []
+): string {
+  const region = regions.find((r) => r.code === code);
+  if (region) return region.name;
+  try {
+    const name = new Intl.DisplayNames(['en'], { type: 'region' }).of(
+      code.split('-')[0]
+    );
+    return !name || name === code ? code : code === 'US' ? 'the US' : name;
+  } catch {
+    return code;
+  }
+}
+
+/** The few words shown beside a species in the list: "★ endemic · tiny range". */
+export function endemicTag(e: Endemism | null | undefined): string {
+  if (!e) return '';
+  const parts: string[] = [];
+  if (e.level === 'endemic') parts.push('★ endemic');
+  if (e.level === 'near') parts.push('☆ near-endemic');
+  if (e.range) parts.push(`${e.range} range`);
+  return parts.join(' · ');
+}
+
+/** The same, as sentences for the panel. */
+export function endemicSentence(
+  e: Endemism | null | undefined,
+  regions: Pick<SpeciesMapRegion, 'code' | 'name'>[] = []
+): string {
+  if (!e) return '';
+  const place = e.place ? placeName(e.place, regions) : '';
+  const parts: string[] = [];
+  if (e.level === 'endemic') parts.push(`★ Found only in ${place}.`);
+  if (e.level === 'near') {
+    parts.push(
+      `☆ Almost only in ${place}: ${formatPercent(e.country_share)} of its records worldwide.`
+    );
+  }
+  if (e.range) {
+    const areas = `${e.range_cells} area${e.range_cells === 1 ? '' : 's'}`;
+    parts.push(
+      `${e.range === 'tiny' ? 'Tiny' : 'Small'} range: nearly all its records anywhere are in ${areas} about 27 km across.`
+    );
+  }
+  return parts.join(' ');
+}
 
 /** A stable id for a square, used to link the list, the map and the hover outline. */
 export const cellId = (cell: Pick<SpeciesCell, 'lat' | 'lon'>) =>
