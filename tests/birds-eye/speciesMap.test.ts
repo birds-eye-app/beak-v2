@@ -9,6 +9,7 @@ import {
   parseSpeciesLink,
   SpeciesCell,
   SpeciesCellsResponse,
+  supportNote,
   supportReason,
 } from '../../src/birds-eye/speciesMap';
 import { cellPopupHtml } from '../../src/birds-eye/speciesLayer';
@@ -94,6 +95,29 @@ describe('cell helpers', () => {
     expect(
       supportReason(cell({ checklists: 1, observers: 1, support: 'thin' }))
     ).toBe('Only 1 outing by 1 observer - too few to say how reliable it is.');
+  });
+
+  it('says why a ranked square is not fully trusted', () => {
+    // 42 outings, but the observer spread rounds to 3.0 while falling just short of it
+    const samePeople = cell({
+      checklists: 42,
+      observers: 6,
+      observers_effective: 3.0,
+      support: 'some',
+    });
+    expect(supportNote(samePeople)).toBe('mostly the same few people');
+    expect(supportReason(samePeople)).toContain(
+      '42 outings, but almost all by the same few people'
+    );
+    const fewOutings = cell({
+      checklists: 8,
+      observers: 5,
+      observers_effective: 4.2,
+      support: 'some',
+    });
+    expect(supportNote(fewOutings)).toBe('few outings');
+    expect(supportReason(fewOutings)).toBe('Only 8 outings by 5 observers.');
+    expect(supportNote(cell())).toBe('');
   });
 });
 

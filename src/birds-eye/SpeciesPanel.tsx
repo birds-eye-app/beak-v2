@@ -13,6 +13,7 @@ import {
   SpeciesOption,
   SUPPORT_LABEL,
   SUPPORT_OPACITY,
+  supportNote,
 } from './speciesMap';
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
@@ -438,8 +439,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                               {formatPercent(cell.frequency)} of outings (
                               {cell.found.toLocaleString()} of{' '}
                               {cell.checklists.toLocaleString()})
-                              {cell.support === 'some'
-                                ? ' · lightly surveyed'
+                              {supportNote(cell)
+                                ? ` · ${supportNote(cell)}`
                                 : ''}
                             </span>
                           </span>

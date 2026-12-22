@@ -144,12 +144,26 @@ export const SUPPORT_LABEL: Record<Support, string> = {
 };
 
 /** One sentence on why a square has the support it has. */
+/**
+ * Enough outings, but not enough different people behind them. The tier is the test, not the
+ * displayed observer figure: that one is rounded, so 2.96 reads as 3.0 and still falls short.
+ */
+function fewPeople(cell: SpeciesCell): boolean {
+  return cell.support !== 'strong' && cell.checklists >= 20;
+}
+
+/** The few words that follow a ranked square in the list when it is not fully trusted. */
+export function supportNote(cell: SpeciesCell): string {
+  if (cell.support === 'strong') return '';
+  return fewPeople(cell) ? 'mostly the same few people' : 'few outings';
+}
+
 export function supportReason(cell: SpeciesCell): string {
   const lists = `${cell.checklists.toLocaleString()} outing${cell.checklists === 1 ? '' : 's'}`;
   const people = `${cell.observers.toLocaleString()} observer${cell.observers === 1 ? '' : 's'}`;
   if (cell.support === 'strong') return `${lists} by ${people}.`;
   // many lists, few effective observers: the number is mostly one person's birding
-  if (cell.checklists >= 20 && cell.observers_effective < 3) {
+  if (fewPeople(cell)) {
     return `${lists}, but almost all by the same ${cell.observers_effective < 2 ? 'person' : 'few people'} - this says as much about them as about the place.`;
   }
   if (cell.support === 'some') return `Only ${lists} by ${people}.`;
