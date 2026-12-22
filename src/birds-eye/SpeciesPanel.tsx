@@ -23,6 +23,7 @@ export type SpeciesPanelProps = {
   region: SpeciesMapRegion | null | undefined;
   regions: SpeciesMapRegion[];
   onRegion: (code: string) => void;
+  onRetry: () => void;
   options: SpeciesOption[];
   selected: SpeciesOption | null;
   onSelect: (species: SpeciesOption | null) => void;
@@ -256,6 +257,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           {props.error ??
             'The species map is not available right now. Please try again in a little while.'}
         </p>
+        <button type="button" onClick={props.onRetry}>
+          Try again
+        </button>
       </div>
     );
   }

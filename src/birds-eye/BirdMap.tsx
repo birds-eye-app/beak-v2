@@ -1135,6 +1135,23 @@ export function BirdMap() {
             onClick={handleClick}
           />
         </div>
+        {/* Phones: the species panel is a sheet at the bottom, so say here, next to where the
+            search box will appear, that it is loading or could not load. */}
+        {activeLayerId === RootLayerIDs.FindSpecies &&
+          !speciesPanelProps.region && (
+            <p className="species-status mobile-only">
+              {speciesPanelProps.region === undefined ? (
+                'Loading species…'
+              ) : (
+                <>
+                  Species map unavailable.
+                  <button type="button" onClick={speciesPanelProps.onRetry}>
+                    Try again
+                  </button>
+                </>
+              )}
+            </p>
+          )}
         {activeLayerId === RootLayerIDs.FindSpecies &&
           speciesPanelProps.region && (
             <div className="mobile-only">

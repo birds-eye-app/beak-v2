@@ -30,6 +30,7 @@ import {
 } from './speciesMap';
 
 const DEFAULT_REGION = 'PR';
+const RETRY_DELAYS_MS = [2000, 4000, 8000, 16000];
 const UNAVAILABLE =
   'The species map is not available right now. Please try again in a little while.';
 
@@ -94,7 +95,28 @@ export function useSpeciesLayer({
     if (!wanted) return;
     let cancelled = false;
     (async () => {
-      try {
+      // The backend restarts on every deploy and takes a minute to come back: keep trying for
+      // about half a minute before saying the map is unavailable.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await load();
+          return;
+        } catch (e) {
+          if (cancelled) return;
+          if (attempt < RETRY_DELAYS_MS.length) {
+            await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+            if (cancelled) return;
+            continue;
+          }
+          console.error('Species map unavailable:', e);
+          setError(UNAVAILABLE);
+          setRegion(null);
+          return;
+        }
+      }
+    })();
+    async function load() {
+      {
         const meta = await fetchSpeciesMapMeta();
         const all = meta.regions ?? [];
         const found =
@@ -105,14 +127,10 @@ export function useSpeciesLayer({
         setRegions(all);
         setOptions(species);
         setSelected(species.find((s) => s.code === link.species) ?? null);
+        setError(null);
         setRegion(found);
-      } catch (e) {
-        console.error('Species map unavailable:', e);
-        if (cancelled) return;
-        setError(UNAVAILABLE);
-        setRegion(null);
       }
-    })();
+    }
     return () => {
       cancelled = true;
     };
@@ -233,6 +251,10 @@ export function useSpeciesLayer({
     region,
     regions,
     onRegion: changeRegion,
+    onRetry: () => {
+      setError(null);
+      setRegion(undefined); // back to loading: the fetch effect runs again
+    },
     options,
     selected,
     onSelect: (species) => {
