@@ -153,7 +153,7 @@ export function hotspotsToGeoJson(hotspots: PopularHotspot[]) {
 }
 
 /** GET a JSON endpoint; throws on a network error or a non-2xx status. */
-async function getJson<T>(
+export async function getJson<T>(
   path: string,
   params: Record<string, string | number>
 ): Promise<T> {

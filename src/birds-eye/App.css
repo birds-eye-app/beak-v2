@@ -344,3 +344,293 @@ input[type='radio']:checked::before {
   gap: 0.5em;
   margin: 5px 0;
 }
+
+/* ---- Find a species ------------------------------------------------------------------ */
+
+.upload-hint {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  max-width: 260px;
+}
+
+.species-panel {
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-y: auto;
+}
+
+.species-panel h3 {
+  margin: 4px 0 8px;
+  font-size: 15px;
+}
+
+.species-panel h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+
+.species-panel p {
+  margin: 6px 0;
+}
+
+@media only screen and (min-width: 768px) {
+  .species-panel {
+    width: 300px;
+    max-width: 300px;
+    max-height: calc(100vh - 24px);
+    box-sizing: border-box;
+  }
+
+  .species-panel .checkbox-scroll-list {
+    max-height: 34vh;
+  }
+}
+
+@media only screen and (max-width: 768px) {
+  .species-panel {
+    max-height: 40vh;
+  }
+
+  .species-panel .checkbox-scroll-list {
+    max-height: none;
+  }
+}
+
+.species-picker {
+  background: #fff;
+  border-radius: 4px;
+}
+
+.species-option {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-size: 13px;
+}
+
+.species-option-share {
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.species-months {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.species-months button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 2px;
+  white-space: nowrap;
+  font-size: 11px;
+  margin: 0;
+}
+
+.species-months button.selected {
+  background-color: #8544bd;
+  color: #fff;
+}
+
+.species-summary strong {
+  font-size: 15px;
+}
+
+.species-hint,
+.species-footnote {
+  opacity: 0.85;
+}
+
+.species-error {
+  color: #ffb4a8;
+}
+
+.species-season {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 2px;
+  margin: 6px 0 2px;
+}
+
+.species-season-bar {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: center;
+  border-radius: 3px;
+  padding: 2px 0 0;
+}
+
+.species-season-bar:hover,
+.species-season-bar:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.species-season-bar.selected {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.species-season-track {
+  height: 34px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.species-season-fill {
+  width: 70%;
+  background: #dcc0f2;
+  border-radius: 3px 3px 0 0;
+}
+
+.species-season-label {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.species-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.species-list li {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.species-list li button {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 4px;
+}
+
+.species-list li.hovered button,
+.species-list li button:hover,
+.species-list li button:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.species-list-rank {
+  min-width: 20px;
+  font-weight: bold;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.species-list-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.species-list-name {
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.species-list-detail {
+  opacity: 0.8;
+  font-size: 11px;
+}
+
+.species-legend {
+  margin-top: 10px;
+}
+
+.species-legend-title {
+  font-weight: bold;
+}
+
+.species-legend-ramp {
+  height: 10px;
+  border-radius: 3px;
+  margin-top: 4px;
+}
+
+.species-legend-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.species-legend-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.species-legend-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* swatches sit on the map's land colour, as the squares do */
+.species-legend-chip {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #f4f1ea;
+  overflow: hidden;
+  flex: none;
+}
+
+.species-legend-chip > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.species-legend-chip.absent {
+  border: 1px dashed #6b7280;
+  box-sizing: border-box;
+}
+
+.species-share {
+  margin-top: 10px;
+}
+
+.species-how {
+  margin-top: 10px;
+}
+
+.species-how summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.species-citation {
+  opacity: 0.75;
+  font-size: 11px;
+}
+
+.species-popup {
+  max-width: 260px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.species-popup h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+
+.species-popup p {
+  margin: 4px 0;
+}
+
+.species-popup-area,
+.species-popup-support {
+  color: #4b5563;
+}

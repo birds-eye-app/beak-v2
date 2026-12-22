@@ -1,0 +1,243 @@
+// "Find a species": where in a region a species is most reliably found.
+//
+// Served by cloaca (/v1/species_map/*) from tables derived from the eBird Basic Dataset. Every
+// number is a share of standard birding outings (complete checklists of 20 minutes to 3 hours)
+// in a ~2 km square that reported the species - never a count of records, which mostly shows
+// where birders go. The backend ranks squares on the low end of a confidence interval and
+// grades the evidence behind each one; this module only fetches and shapes that for the map.
+import { Feature, GeoJsonProperties, Geometry } from 'geojson';
+import { getJson } from './api';
+
+export type Period = 'day' | 'night';
+export type Support = 'strong' | 'some' | 'thin';
+
+export type SpeciesMapRegion = {
+  code: string;
+  name: string;
+  release: string;
+  first_year: number;
+  last_year: number;
+  cell_deg: number;
+  min_minutes: number;
+  max_minutes: number;
+  max_km: number;
+  checklists: number;
+  observers: number;
+  cells: number;
+  species: number;
+  bbox: [number, number, number, number]; // west, south, east, north
+};
+
+export type SpeciesMapMeta = { ready: boolean; regions?: SpeciesMapRegion[] };
+
+export type SpeciesOption = {
+  code: string;
+  name: string;
+  scientific_name: string;
+  family: string | null;
+  period: Period; // when it is found: owls and nightjars are mapped from night outings
+  frequency: number; // share of the region's outings (in that period) that report it
+  checklists: number;
+  cells: number;
+  periods: Period[];
+};
+
+export type SpeciesCell = {
+  lat: number; // south-west corner
+  lon: number;
+  checklists: number;
+  found: number;
+  frequency: number;
+  low: number;
+  high: number;
+  observers: number;
+  observers_effective: number;
+  observers_found: number;
+  support: Support;
+  name: string | null; // most-birded eBird hotspot in the square, if any
+  hotspot_id: string | null;
+  hotspots: number;
+  area: string | null; // municipality / county
+  rank?: number; // only for squares with strong or some support where it was found
+};
+
+export type SpeciesCellsResponse = {
+  region: string;
+  species: {
+    code: string;
+    name: string;
+    scientific_name: string;
+    family: string | null;
+    period: Period;
+  };
+  period: Period;
+  month: number; // 0 = all year
+  months: number[];
+  cell_deg: number;
+  totals: {
+    checklists: number;
+    found: number;
+    frequency: number;
+    cells_found: number;
+    cells_ranked: number;
+  };
+  season: {
+    month: number;
+    label: string;
+    checklists: number;
+    frequency: number | null;
+  }[];
+  cells: SpeciesCell[];
+};
+
+export const fetchSpeciesMapMeta = () =>
+  getJson<SpeciesMapMeta>('v1/species_map/meta', {});
+
+export const fetchSpeciesOptions = async (region: string) =>
+  (
+    await getJson<{ species: SpeciesOption[] }>('v1/species_map/species', {
+      region,
+    })
+  ).species;
+
+export const fetchSpeciesCells = (
+  region: string,
+  species: string,
+  month: number,
+  period: Period | 'auto'
+) =>
+  getJson<SpeciesCellsResponse>('v1/species_map/cells', {
+    region,
+    species,
+    month,
+    period,
+  });
+
+/** A stable id for a square, used to link the list, the map and the hover outline. */
+export const cellId = (cell: Pick<SpeciesCell, 'lat' | 'lon'>) =>
+  `${cell.lat.toFixed(4)},${cell.lon.toFixed(4)}`;
+
+export const cellCenter = (
+  cell: Pick<SpeciesCell, 'lat' | 'lon'>,
+  cellDeg: number
+): [number, number] => [cell.lon + cellDeg / 2, cell.lat + cellDeg / 2];
+
+/** What to call a square: its hotspot if it has one, else "near <municipality>". */
+export function cellLabel(cell: Pick<SpeciesCell, 'name' | 'area'>): string {
+  if (cell.name) return cell.name;
+  if (cell.area) return `Near ${cell.area}`;
+  return 'Unnamed area';
+}
+
+/** 0.8452 -> "85%", 0.004 -> "<1%", 0 -> "0%". Never rounds a real detection down to 0%. */
+export function formatPercent(share: number): string {
+  if (share <= 0) return '0%';
+  if (share < 0.01) return '<1%';
+  if (share > 0.99 && share < 1) return '>99%';
+  return `${Math.round(share * 100)}%`;
+}
+
+export const SUPPORT_LABEL: Record<Support, string> = {
+  strong: 'Well surveyed',
+  some: 'Lightly surveyed',
+  thin: 'Too little data to rank',
+};
+
+/** One sentence on why a square has the support it has. */
+export function supportReason(cell: SpeciesCell): string {
+  const lists = `${cell.checklists.toLocaleString()} outing${cell.checklists === 1 ? '' : 's'}`;
+  const people = `${cell.observers.toLocaleString()} observer${cell.observers === 1 ? '' : 's'}`;
+  if (cell.support === 'strong') return `${lists} by ${people}.`;
+  // many lists, few effective observers: the number is mostly one person's birding
+  if (cell.checklists >= 20 && cell.observers_effective < 3) {
+    return `${lists}, but almost all by the same ${cell.observers_effective < 2 ? 'person' : 'few people'} - this says as much about them as about the place.`;
+  }
+  if (cell.support === 'some') return `Only ${lists} by ${people}.`;
+  return `Only ${lists} by ${people} - too few to say how reliable it is.`;
+}
+
+/** Squares as GeoJSON polygons, drawn in rank order with the best on top. */
+export function cellsToGeoJson(
+  response: SpeciesCellsResponse
+): Feature<Geometry, GeoJsonProperties>[] {
+  const d = response.cell_deg;
+  return response.cells.map((cell) => {
+    const { lat, lon } = cell;
+    return {
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [lon, lat],
+            [lon + d, lat],
+            [lon + d, lat + d],
+            [lon, lat + d],
+            [lon, lat],
+          ],
+        ],
+      },
+      properties: {
+        id: cellId(cell),
+        found: cell.found,
+        frequency: cell.frequency,
+        support: cell.support,
+        // best squares last = drawn on top where outlines meet
+        sort: cell.found ? cell.low : -1,
+      },
+    } as Feature<Geometry, GeoJsonProperties>;
+  });
+}
+
+// --- shareable links ----------------------------------------------------------------------
+
+export type SpeciesLink = {
+  region: string | null;
+  species: string | null;
+  month: number;
+  period: Period | 'auto';
+};
+
+/** Read ?species=purtod1&month=3&period=night&region=PR; anything malformed is ignored. */
+export function parseSpeciesLink(search: string): SpeciesLink {
+  const q = new URLSearchParams(search);
+  const month = Number(q.get('month'));
+  const period = q.get('period');
+  const region = q.get('region');
+  const species = q.get('species');
+  return {
+    region: region && /^[A-Z]{2}$/.test(region) ? region : null,
+    species: species && /^[a-z0-9]{3,12}$/.test(species) ? species : null,
+    month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
+    period: period === 'day' || period === 'night' ? period : 'auto',
+  };
+}
+
+/** The query string for a selection; defaults are left out so links stay short. */
+export function buildSpeciesLink(link: SpeciesLink): string {
+  const q = new URLSearchParams();
+  if (link.species) {
+    if (link.region) q.set('region', link.region);
+    q.set('species', link.species);
+    if (link.month) q.set('month', String(link.month));
+    if (link.period !== 'auto') q.set('period', link.period);
+  }
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+// Sequential, one hue, light -> dark: frequency is a magnitude. Purple because the basemap
+// already spends blue on water and green on parks. Stops are share-of-outings.
+export const FREQUENCY_STOPS: [number, string][] = [
+  [0, '#f3e8fb'],
+  [0.1, '#dcc0f2'],
+  [0.3, '#b785e0'],
+  [0.6, '#8544bd'],
+  [1, '#4a1a80'],
+];
+
+export const SUPPORT_OPACITY: Record<Support, number> = {
+  strong: 0.85,
+  some: 0.6,
+  thin: 0.28,
+};

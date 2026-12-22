@@ -9,6 +9,7 @@ enum RootLayerIDs {
   NewLifers = 'new_lifers',
   PopularHotspots = 'popular_hotspots',
   LikelyCommonSpecies = 'likely_common_species',
+  FindSpecies = 'find_species',
 }
 
 const allLayerIdRoots = [

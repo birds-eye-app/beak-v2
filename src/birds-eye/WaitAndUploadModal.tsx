@@ -7,13 +7,11 @@ export const WaitAndUploadModal = ({
   showModal,
   onClose,
   onUploadComplete,
-  canClose,
   notice,
 }: {
   showModal: boolean;
   onClose: () => void;
   onUploadComplete: (key: string, homeLocation?: HomeLocationInfo) => void;
-  canClose: boolean;
   /** Shown above the upload prompt, e.g. why the CSV is being asked for again. */
   notice?: string;
 }) => {
@@ -50,6 +48,7 @@ export const WaitAndUploadModal = ({
       isOpen={showModal}
       contentLabel="WaitAndUploadModal"
       shouldCloseOnOverlayClick={true}
+      onRequestClose={onClose}
       style={{
         overlay: { zIndex: 10000, backgroundColor: 'rgba(0, 0, 0, 0.5)' },
         content: {
@@ -65,12 +64,12 @@ export const WaitAndUploadModal = ({
       ariaHideApp={false}
     >
       <div>
-        <button onClick={onClose} disabled={!canClose}>
-          Close
-        </button>
+        <button onClick={onClose}>Close</button>
         <p>
-          🦉👁️ Welcome to Birdseye! To get started, you&apos;ll need to upload
-          your eBird CSV export. You can request an export from eBird here:{' '}
+          🦉👁️ Upload your eBird data export to map your own life list: where
+          you first saw each species, and where to go for the ones you still
+          need. The rest of the map works without it. You can request an export
+          from eBird here:{' '}
           <a
             href="https://ebird.org/downloadMyData"
             target="_blank"

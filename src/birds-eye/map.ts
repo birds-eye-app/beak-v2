@@ -6,7 +6,7 @@ import { RootLayerIDs, SubLayerIDs } from './constants';
 import { Lifer } from './api';
 
 /** Location and species names come from eBird and from the uploaded CSV: never trust them as HTML. */
-function escapeHtml(text: unknown): string {
+export function escapeHtml(text: unknown): string {
   return String(text ?? '').replace(
     /[&<>"']/g,
     (c) =>
@@ -16,7 +16,7 @@ function escapeHtml(text: unknown): string {
   );
 }
 
-const hotspotUrl = (locationId: unknown) =>
+export const hotspotUrl = (locationId: unknown) =>
   `https://ebird.org/hotspot/${encodeURIComponent(String(locationId ?? ''))}/`;
 
 export function addSourceAndLayer(

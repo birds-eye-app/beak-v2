@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildSpeciesLink,
+  cellCenter,
+  cellId,
+  cellLabel,
+  cellsToGeoJson,
+  formatPercent,
+  parseSpeciesLink,
+  SpeciesCell,
+  SpeciesCellsResponse,
+  supportReason,
+} from '../../src/birds-eye/speciesMap';
+import { cellPopupHtml } from '../../src/birds-eye/speciesLayer';
+
+const cell = (over: Partial<SpeciesCell> = {}): SpeciesCell => ({
+  lat: 17.96,
+  lon: -66.88,
+  checklists: 310,
+  found: 262,
+  frequency: 0.8452,
+  low: 0.8007,
+  high: 0.8812,
+  observers: 266,
+  observers_effective: 208.9,
+  observers_found: 230,
+  support: 'strong',
+  name: 'Bosque Estatal de Guánica',
+  hotspot_id: 'L123',
+  hotspots: 3,
+  area: 'Guánica',
+  rank: 1,
+  ...over,
+});
+
+const response = (cells: SpeciesCell[]): SpeciesCellsResponse => ({
+  region: 'PR',
+  species: {
+    code: 'purtod1',
+    name: 'Puerto Rican Tody',
+    scientific_name: 'Todus mexicanus',
+    family: 'Todies',
+    period: 'day',
+  },
+  period: 'day',
+  month: 0,
+  months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+  cell_deg: 0.02,
+  totals: {
+    checklists: 1000,
+    found: 300,
+    frequency: 0.3,
+    cells_found: 2,
+    cells_ranked: 1,
+  },
+  season: [],
+  cells,
+});
+
+describe('formatPercent', () => {
+  it('never rounds a real detection down to 0% or up to 100%', () => {
+    expect(formatPercent(0)).toBe('0%');
+    expect(formatPercent(0.004)).toBe('<1%');
+    expect(formatPercent(0.0149)).toBe('1%');
+    expect(formatPercent(0.8452)).toBe('85%');
+    expect(formatPercent(0.996)).toBe('>99%');
+    expect(formatPercent(1)).toBe('100%');
+  });
+});
+
+describe('cell helpers', () => {
+  it('labels a square by its hotspot, else its municipality', () => {
+    expect(cellLabel(cell())).toBe('Bosque Estatal de Guánica');
+    expect(cellLabel(cell({ name: null }))).toBe('Near Guánica');
+    expect(cellLabel(cell({ name: null, area: null }))).toBe('Unnamed area');
+  });
+
+  it('gives a stable id and the center of the square', () => {
+    expect(cellId(cell())).toBe('17.9600,-66.8800');
+    const [lon, lat] = cellCenter(cell(), 0.02);
+    expect(lon).toBeCloseTo(-66.87);
+    expect(lat).toBeCloseTo(17.97);
+  });
+
+  it('explains thin support that comes from one person, not from few lists', () => {
+    const patch = cell({
+      checklists: 642,
+      observers: 9,
+      observers_effective: 1.3,
+      support: 'thin',
+    });
+    expect(supportReason(patch)).toContain('almost all by the same person');
+    expect(supportReason(cell())).toBe('310 outings by 266 observers.');
+    expect(
+      supportReason(cell({ checklists: 1, observers: 1, support: 'thin' }))
+    ).toBe('Only 1 outing by 1 observer - too few to say how reliable it is.');
+  });
+});
+
+describe('cellsToGeoJson', () => {
+  it('draws each square from its south-west corner and keeps not-found ones apart', () => {
+    const features = cellsToGeoJson(
+      response([cell(), cell({ lat: 18, found: 0, frequency: 0, low: 0 })])
+    );
+    expect(features).toHaveLength(2);
+    const ring = (features[0].geometry as { coordinates: number[][][] })
+      .coordinates[0];
+    expect(ring[0]).toEqual([-66.88, 17.96]);
+    expect(ring[2][0]).toBeCloseTo(-66.86);
+    expect(ring[2][1]).toBeCloseTo(17.98);
+    expect(ring[4]).toEqual(ring[0]); // closed
+    expect(features[0].properties).toMatchObject({
+      id: '17.9600,-66.8800',
+      found: 262,
+      support: 'strong',
+      sort: 0.8007,
+    });
+    expect(features[1].properties?.sort).toBe(-1);
+  });
+});
+
+describe('shareable links', () => {
+  it('round-trips a selection and leaves defaults out', () => {
+    const link = {
+      region: 'PR',
+      species: 'purtod1',
+      month: 3,
+      period: 'night' as const,
+    };
+    expect(buildSpeciesLink(link)).toBe(
+      '?region=PR&species=purtod1&month=3&period=night'
+    );
+    expect(parseSpeciesLink(buildSpeciesLink(link))).toEqual(link);
+    expect(buildSpeciesLink({ ...link, month: 0, period: 'auto' })).toBe(
+      '?region=PR&species=purtod1'
+    );
+    expect(buildSpeciesLink({ ...link, species: null })).toBe('');
+  });
+
+  it('ignores anything malformed', () => {
+    expect(
+      parseSpeciesLink('?region=pr&species=<script>&month=13&period=dusk')
+    ).toEqual({ region: null, species: null, month: 0, period: 'auto' });
+    expect(parseSpeciesLink('')).toEqual({
+      region: null,
+      species: null,
+      month: 0,
+      period: 'auto',
+    });
+  });
+});
+
+describe('cellPopupHtml', () => {
+  it('states the share, the range and the evidence', () => {
+    const html = cellPopupHtml(cell(), response([]));
+    expect(html).toContain(
+      '<strong>85%</strong> of outings found Puerto Rican Tody'
+    );
+    expect(html).toContain('262 of 310 outings');
+    expect(html).toContain('Likely range 80%–88%');
+    expect(html).toContain('Well surveyed.');
+    expect(html).toContain('https://ebird.org/hotspot/L123/');
+    expect(html).toContain('Busiest of 3 eBird hotspots here');
+  });
+
+  it('says "not found" rather than 0% for a surveyed square', () => {
+    const html = cellPopupHtml(
+      cell({ found: 0, frequency: 0, low: 0, high: 0.02, hotspot_id: null }),
+      response([])
+    );
+    expect(html).toContain('<strong>Not found</strong> on any of 310 outings');
+    expect(html).not.toContain('Likely range');
+    expect(html).not.toContain('ebird.org');
+  });
+
+  it('escapes names from the data', () => {
+    const html = cellPopupHtml(
+      cell({ name: '<img src=x onerror=alert(1)>', area: 'A & B' }),
+      response([])
+    );
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;img');
+    expect(html).toContain('A &amp; B');
+  });
+});
