@@ -24,10 +24,7 @@ import { parseSpeciesLink } from './speciesMap';
 import { useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
-  fetchLifers,
   fetchPopularHotspots,
-  fetchRegionalAndNearbyLifers,
-  HomeLocationInfo,
   hotspotsToGeoJson,
   Lifer,
   lifersToGeoJson,
@@ -46,26 +43,35 @@ import {
 } from './constants';
 import { addSourceAndLayer } from './map';
 import { useMapboxToken } from '../mapboxToken';
+import {
+  LifeData,
+  lifersByLocation,
+  ListKind,
+  listLabel,
+  ListScope,
+  loadLifeData,
+  SCOPE_LABELS,
+} from './lifeList';
+import { fetchTargets } from './targets';
 
 const MODE: 'development' | 'production' = 'production'; // 'development' or 'production' - hardcoded for Docusaurus
 
-const STORAGE_KEY = 'birds-eye-csv-data';
+// The export itself lives in IndexedDB (see lifeList.ts), which can only be read
+// asynchronously. This flag says, before that read finishes, that there is one, so a returning
+// birder opens on their life list.
+const HAS_EXPORT_KEY = 'birds-eye-has-export';
+const LEGACY_UPLOAD_KEY = 'birds-eye-csv-data'; // an id for a server-side upload; no longer used
 
-// Helper to load saved CSV data from localStorage
-const loadSavedCsvData = (): {
-  fileId: string;
-  homeLocation: HomeLocationInfo | null;
-} | null => {
+const hasSavedExport = () => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved);
-    }
-  } catch (e) {
-    console.warn('Failed to load saved CSV data:', e);
+    return localStorage.getItem(HAS_EXPORT_KEY) === '1';
+  } catch {
+    return false;
   }
-  return null;
 };
+
+const LIST_KINDS: ListKind[] = ['life', 'year', 'month', 'day'];
+const LIST_SCOPES: ListScope[] = ['world', 'country', 'state', 'county'];
 
 const LayerToggle = ({
   id,
@@ -347,26 +353,34 @@ export function BirdMap() {
 
   const [mapLoaded, setMapLoaded] = useState(false);
 
-  // Load saved CSV data from localStorage on initial render
-  const savedData = useMemo(() => loadSavedCsvData(), []);
-  const [fileId, setFileId] = useState(savedData?.fileId ?? '');
-  // No upload is needed to use the map. A shared species link opens on that species; a
-  // returning uploader opens on their life list; everyone else starts on "Find a species".
+  // undefined while the saved export is being read from this browser's storage; null for none
+  const [lifeData, setLifeData] = useState<LifeData | null | undefined>(
+    undefined
+  );
+  useEffect(() => {
+    loadLifeData().then(setLifeData);
+    try {
+      localStorage.removeItem(LEGACY_UPLOAD_KEY);
+    } catch {
+      // storage unavailable: nothing to clean up
+    }
+  }, []);
+  const [listKind, setListKind] = useState<ListKind>('life');
+  const [listScope, setListScope] = useState<ListScope>('world');
+  // No export is needed to use the map. A shared species link opens on that species; a
+  // returning birder opens on their life list; everyone else starts on "Find a species".
   const [activeLayerId, setActiveLayerId] = useState(() =>
-    parseSpeciesLink(window.location.search).species || !savedData
+    parseSpeciesLink(window.location.search).species || !hasSavedExport()
       ? RootLayerIDs.FindSpecies
       : RootLayerIDs.HistoricalLifers
   );
   const [showLoading, setShowLoading] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
-  const [uploadExpired, setUploadExpired] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
   const [visibleSpecies, setVisibleSpecies] = useState<Lifer[]>([]);
   // debouncing this since it seems to flicker a lot due to rendering?
   const [debouncedVisibleSpecies] = useDebounce(visibleSpecies, 50);
-  const [homeLocation, setHomeLocation] = useState<HomeLocationInfo | null>(
-    savedData?.homeLocation ?? null
-  );
+  const homeLocation = lifeData?.home ?? null;
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [visibleHotspots, setVisibleHotspots] = useState<PopularHotspot[]>([]);
   const [debouncedVisibleHotspots] = useDebounce(visibleHotspots, 50);
@@ -382,7 +396,7 @@ export function BirdMap() {
     active: activeLayerId === RootLayerIDs.FindSpecies,
   });
   const needsUpload =
-    !fileId &&
+    lifeData === null &&
     (activeLayerId === RootLayerIDs.HistoricalLifers ||
       activeLayerId === RootLayerIDs.NewLifers);
 
@@ -393,6 +407,8 @@ export function BirdMap() {
       );
       return;
     }
+    // wait for the saved export: the map opens on the birder's home location
+    if (lifeData === undefined) return;
     mapboxgl.accessToken = mapboxToken;
 
     if (!homeLocation) {
@@ -412,6 +428,9 @@ export function BirdMap() {
       zoom: INITIAL_ZOOM,
     });
     mapRef.current = map;
+    // a rebuilt map (a new export changes the home location) must not keep the old position
+    setCenter(initialCenter);
+    setZoom(INITIAL_ZOOM);
     // set by the cleanup below: fetches that resolve after the map is gone must not touch it
     let removed = false;
 
@@ -443,46 +462,21 @@ export function BirdMap() {
         getCell
       );
 
-      // the two life-list layers need an uploaded eBird export; everything else does not
-      if (fileId) {
-        fetchLifers(initialCenter.lat, initialCenter.lng, fileId)
-          .then((data) => {
-            if (removed) return;
-            addSourceAndLayer(
-              map,
-              RootLayerIDs.HistoricalLifers,
-              lifersToGeoJson(data),
-              activeLayerId === RootLayerIDs.HistoricalLifers
-                ? 'visible'
-                : 'none'
-            );
-          })
-          .catch((error) => {
-            // The backend keeps uploads in memory, so a fileId saved in localStorage stops
-            // working once it restarts. Ask for the CSV again instead of showing an empty map.
-            console.warn('Saved upload is no longer available:', error);
-            if (removed) return;
-            localStorage.removeItem(STORAGE_KEY);
-            setUploadExpired(true);
-            setFileId('');
-            setShowUploadModal(true);
-          });
-
-        fetchRegionalAndNearbyLifers(
-          initialCenter.lat,
-          initialCenter.lng,
-          fileId
-        ).then((data) => {
-          if (!data || removed) return;
-          addSourceAndLayer(
-            map,
-            RootLayerIDs.NewLifers,
-            nearbyObservationsToGeoJson(
-              filterResponseToSpecies(data, speciesFilter)
-            ),
-            activeLayerId === RootLayerIDs.NewLifers ? 'visible' : 'none'
-          );
-        });
+      // the two list layers need the birder's eBird export; everything else does not
+      if (lifeData) {
+        addSourceAndLayer(
+          map,
+          RootLayerIDs.HistoricalLifers,
+          lifersToGeoJson(lifersByLocation(lifeData)),
+          activeLayerId === RootLayerIDs.HistoricalLifers ? 'visible' : 'none'
+        );
+        // starts empty; filled for wherever the map is once the layer is being looked at
+        addSourceAndLayer(
+          map,
+          RootLayerIDs.NewLifers,
+          [],
+          activeLayerId === RootLayerIDs.NewLifers ? 'visible' : 'none'
+        );
       }
 
       fetchPopularHotspots(
@@ -525,7 +519,7 @@ export function BirdMap() {
       map.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileId, homeLocation, mapboxToken]);
+  }, [lifeData, mapboxToken]);
 
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
@@ -867,24 +861,25 @@ export function BirdMap() {
   }, [hoveredHotspotId, mapLoaded]);
 
   useEffect(() => {
-    if (!mapLoaded || !fileId) return;
+    if (!mapLoaded || !lifeData) return;
     if (activeLayerId !== RootLayerIDs.NewLifers) return;
 
-    // we do this since for now:
-    // 1. We have regional lifers that don't recompute past the initial load
-    // 2. At this level you can't really see the nearby ones
+    // too far out to see sightings from a 50 km search
     if (zoom < 6) {
       return;
     }
 
+    let stale = false;
     setShowLoading(true);
-    fetchRegionalAndNearbyLifers(
+    fetchTargets(
       debouncedCenter.lat,
       debouncedCenter.lng,
-      fileId
+      lifeData,
+      listKind,
+      listScope
     )
       .then((data) => {
-        if (!data) return;
+        if (!data || stale) return;
         const lifersSource = mapRef.current?.getSource(
           RootLayerIDs.NewLifers
         ) as GeoJSONSource | undefined;
@@ -897,16 +892,21 @@ export function BirdMap() {
         });
       })
       .finally(() => {
-        setShowLoading(false);
+        if (!stale) setShowLoading(false);
       });
+    return () => {
+      stale = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     debouncedCenter.lat,
     debouncedCenter,
     mapLoaded,
-    fileId,
+    lifeData,
     activeLayerId,
     speciesFilter,
+    listKind,
+    listScope,
   ]);
 
   // Effect to update hotspots when map moves or zooms
@@ -948,7 +948,6 @@ export function BirdMap() {
     debouncedCenter.lng,
     debouncedZoom,
     mapLoaded,
-    fileId,
     activeLayerId,
     selectedMonth,
   ]);
@@ -958,16 +957,16 @@ export function BirdMap() {
     (e: { target: { id: string } }) => {
       const layerId = e.target.id as RootLayerIDs;
       setActiveLayerId(layerId);
-      // the life-list layers are empty without an export: ask for it when they are picked
+      // the list layers are empty without an export: ask for it when they are picked
       if (
-        !fileId &&
+        !lifeData &&
         (layerId === RootLayerIDs.HistoricalLifers ||
           layerId === RootLayerIDs.NewLifers)
       ) {
         setShowUploadModal(true);
       }
     },
-    [fileId]
+    [lifeData]
   );
 
   const getCurrentLocation = useCallback(() => {
@@ -1005,28 +1004,15 @@ export function BirdMap() {
     }
   }, [homeLocation]);
 
-  const handleUploadComplete = useCallback(
-    (fileId: string, homeLocationData?: HomeLocationInfo) => {
-      setFileId(fileId);
-      setShowUploadModal(false);
-      setUploadExpired(false);
-      // a new CSV without a home location must not keep the previous upload's
-      setHomeLocation(homeLocationData ?? null);
-      // Save to localStorage for persistence across sessions
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            fileId,
-            homeLocation: homeLocationData ?? null,
-          })
-        );
-      } catch (e) {
-        console.warn('Failed to save CSV data to localStorage:', e);
-      }
-    },
-    []
-  );
+  const handleUploadComplete = useCallback((data: LifeData) => {
+    setLifeData(data);
+    setShowUploadModal(false);
+    try {
+      localStorage.setItem(HAS_EXPORT_KEY, '1');
+    } catch (e) {
+      console.warn('Failed to remember that an export is saved:', e);
+    }
+  }, []);
 
   const handleHotspotClick = useCallback((hotspot: PopularHotspot) => {
     mapRef.current?.flyTo({
@@ -1048,11 +1034,6 @@ export function BirdMap() {
           setShowUploadModal(false);
         }}
         onUploadComplete={handleUploadComplete}
-        notice={
-          uploadExpired
-            ? 'Your earlier upload is no longer on the server (it restarts now and then). Please upload your CSV again.'
-            : undefined
-        }
       />
       <div className={`topBar${showMore ? ' more-open' : ''}`}>
         {/* Phones: one row to pick the layer; search and the buttons fold away under "More". */}
@@ -1081,9 +1062,9 @@ export function BirdMap() {
           <div style={{ marginBottom: '8px' }}>
             <button
               onClick={() => setShowUploadModal(true)}
-              title="Upload your eBird data export to map your life list and the species you still need"
+              title="Use your eBird data export to map your life list and the species you still need. It is read in this browser and not uploaded."
             >
-              {fileId ? 'Change CSV' : 'Upload eBird CSV'}
+              {lifeData ? 'Change CSV' : 'Add eBird CSV'}
             </button>
             {homeLocation && (
               <button
@@ -1109,14 +1090,14 @@ export function BirdMap() {
           <LayerToggle
             id={RootLayerIDs.HistoricalLifers}
             label="Historical lifers"
-            helpText="Displays on the map where you saw each of your lifers for the first time. Needs your eBird CSV."
+            helpText="Displays on the map where you saw each of your lifers for the first time. Needs your eBird CSV, which stays in this browser."
             checked={activeLayerId === RootLayerIDs.HistoricalLifers}
             onClick={handleClick}
           />
           <LayerToggle
             id={RootLayerIDs.NewLifers}
-            label="Potential new lifers"
-            helpText="Searches the eBird API to see where you can go to find species not yet on your life list. Needs your eBird CSV."
+            label="Targets"
+            helpText="Recent eBird sightings of species that are not yet on one of your lists: life, year, month or day, for the county, state, country or world. Needs your eBird CSV, which stays in this browser."
             checked={activeLayerId === RootLayerIDs.NewLifers}
             onClick={handleClick}
           />
@@ -1167,11 +1148,48 @@ export function BirdMap() {
           )}
         {needsUpload && (
           <p className="upload-hint">
-            This layer maps your own life list.{' '}
+            This layer maps your own lists.{' '}
             <button onClick={() => setShowUploadModal(true)}>
-              Upload your eBird CSV
+              Add your eBird CSV
             </button>
           </p>
+        )}
+        {activeLayerId === RootLayerIDs.NewLifers && lifeData && (
+          <div className="targets-controls">
+            <label>
+              Needed for my
+              <select
+                aria-label="List"
+                value={listKind}
+                onChange={(e) => setListKind(e.target.value as ListKind)}
+              >
+                {LIST_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {listLabel(kind)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              in the
+              <select
+                aria-label="Region"
+                value={listScope}
+                onChange={(e) => setListScope(e.target.value as ListScope)}
+              >
+                {LIST_SCOPES.map((scope) => (
+                  <option key={scope} value={scope}>
+                    {SCOPE_LABELS[scope]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="targets-note">
+              {zoom < 6
+                ? 'Zoom in to see recent sightings.'
+                : 'Reported in the last 2 weeks within 50 km.'}
+            </span>
+          </div>
         )}
         {(activeLayerId === RootLayerIDs.PopularHotspots ||
           activeLayerId === RootLayerIDs.LikelyCommonSpecies) && (
@@ -1219,7 +1237,7 @@ export function BirdMap() {
 const LAYER_CHOICES: [RootLayerIDs, string][] = [
   [RootLayerIDs.FindSpecies, 'Find a species'],
   [RootLayerIDs.HistoricalLifers, 'Historical lifers'],
-  [RootLayerIDs.NewLifers, 'Potential new lifers'],
+  [RootLayerIDs.NewLifers, 'Targets'],
   [RootLayerIDs.PopularHotspots, 'Popular hotspots'],
   [RootLayerIDs.LikelyCommonSpecies, 'Species diversity'],
 ];
