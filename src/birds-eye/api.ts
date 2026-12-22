@@ -184,6 +184,15 @@ export const fetchRecentNearby = (latitude: number, longitude: number) =>
     longitude,
   });
 
+/** Scientific names of every species in eBird's current taxonomy. */
+export const fetchCurrentSpecies = async () =>
+  (
+    await getJsonOrUndefined<{ scientific_names: string[] }>(
+      'v1/taxonomy/species',
+      {}
+    )
+  )?.scientific_names;
+
 /** Every recent place near a point for a few species (the backend takes 40 at a time). */
 export const fetchRecentSpecies = (
   latitude: number,

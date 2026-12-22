@@ -1,11 +1,12 @@
 // cspell:ignore Setophaga coronata Cyanocitta cristata Cyanolyca nanus Larinae platyrhynchos rubripes
-// cspell:ignore Limnodromus griseus scolopaceus Baeolophus Baeolo Juárez
+// cspell:ignore aestiva Limnodromus griseus scolopaceus Baeolophus Baeolo Juárez
 import { describe, expect, it } from 'vitest';
 import type { RecentObservation } from '../../src/birds-eye/api';
 import {
   buildList,
   isoDate,
   lifersByLocation,
+  outdatedSpecies,
   listLabel,
   parseExport,
   speciesOf,
@@ -144,6 +145,22 @@ describe('reading an eBird export in the browser', () => {
   it('takes the place with the most checklists as home', () => {
     expect(data.home?.location_id).toBe('L1');
     expect(data.home?.checklist_count).toBe(2);
+  });
+});
+
+describe('an export from before a taxonomy update', () => {
+  it('names the species eBird no longer has under that name', () => {
+    const current = [
+      'Cyanocitta cristata',
+      'Cyanolyca nanus',
+      'Setophaga aestiva',
+    ];
+    expect(outdatedSpecies(data, current).map((l) => l.common_name)).toEqual([
+      'Yellow-rumped Warbler',
+    ]);
+    expect(outdatedSpecies(data, [...current, 'Setophaga coronata'])).toEqual(
+      []
+    );
   });
 });
 

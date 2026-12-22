@@ -23,6 +23,7 @@ import { parseSpeciesLink } from './speciesMap';
 import { useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
+  fetchCurrentSpecies,
   fetchPopularHotspots,
   hotspotsToGeoJson,
   Lifer,
@@ -49,6 +50,7 @@ import {
   listLabel,
   ListScope,
   loadLifeData,
+  outdatedSpecies,
   SCOPE_LABELS,
 } from './lifeList';
 import { fetchTargets } from './targets';
@@ -68,6 +70,9 @@ const hasSavedExport = () => {
     return false;
   }
 };
+
+// which export (by the time it was loaded) the "outdated export" notice was dismissed for
+const OUTDATED_DISMISSED_KEY = 'birds-eye-outdated-dismissed';
 
 const LIST_KINDS: ListKind[] = ['life', 'year', 'month', 'day'];
 const LIST_SCOPES: ListScope[] = ['world', 'country', 'state', 'county'];
@@ -364,6 +369,28 @@ export function BirdMap() {
       // storage unavailable: nothing to clean up
     }
   }, []);
+  // Species on the life list that eBird has renamed or split since the export was downloaded.
+  // They can show up as false targets, so say so once per export.
+  const [outdated, setOutdated] = useState<Lifer[]>([]);
+  const [outdatedDismissed, setOutdatedDismissed] = useState(false);
+  useEffect(() => {
+    setOutdated([]);
+    if (!lifeData) return;
+    let stale = false;
+    try {
+      setOutdatedDismissed(
+        localStorage.getItem(OUTDATED_DISMISSED_KEY) === lifeData.loadedAt
+      );
+    } catch {
+      setOutdatedDismissed(false);
+    }
+    fetchCurrentSpecies().then((names) => {
+      if (names && !stale) setOutdated(outdatedSpecies(lifeData, names));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [lifeData]);
   const [listKind, setListKind] = useState<ListKind>('life');
   const [listScope, setListScope] = useState<ListScope>('world');
   // the targets around the map, as fetched; the list beside the map is the part in view
@@ -1122,6 +1149,48 @@ export function BirdMap() {
             </button>
           </p>
         )}
+        {lifeData &&
+          outdated.length > 0 &&
+          !outdatedDismissed &&
+          (activeLayerId === RootLayerIDs.HistoricalLifers ||
+            activeLayerId === RootLayerIDs.NewLifers) && (
+            <div className="outdated-export" role="status">
+              <p>
+                <strong>Your eBird export is out of date.</strong> eBird has
+                renamed or split {outdated.length} of your species since you
+                downloaded it (
+                {outdated
+                  .slice(0, 3)
+                  .map((l) => l.common_name)
+                  .join(', ')}
+                {outdated.length > 3 ? '…' : ''}), so some targets may be birds
+                you already have.
+              </p>
+              <a
+                href="https://ebird.org/downloadMyData"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Get a fresh export ↗
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setOutdatedDismissed(true);
+                  try {
+                    localStorage.setItem(
+                      OUTDATED_DISMISSED_KEY,
+                      lifeData.loadedAt
+                    );
+                  } catch {
+                    // not remembered: it will show again next visit
+                  }
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
         {activeLayerId === RootLayerIDs.NewLifers && lifeData && (
           <div className="targets-controls">
             <label>

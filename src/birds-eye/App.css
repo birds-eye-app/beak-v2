@@ -801,3 +801,22 @@ select.species-region {
 .targets-note {
   opacity: 0.8;
 }
+
+/* "your export predates a taxonomy update" */
+.outdated-export {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff4d6;
+  color: #3b2f00;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.outdated-export p {
+  margin: 0 0 6px;
+}
+.outdated-export a {
+  color: #5b3a00;
+  font-weight: 600;
+  margin-right: 12px;
+}
