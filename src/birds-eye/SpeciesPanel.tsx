@@ -158,9 +158,66 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
   );
 }
 
+/**
+ * The species search box. Rendered in the panel on a wide screen and in the top bar on a phone,
+ * where a box at the bottom of the screen would sit under the keyboard.
+ */
+export function SpeciesPicker({
+  options,
+  selected,
+  onSelect,
+}: Pick<SpeciesPanelProps, 'options' | 'selected' | 'onSelect'>) {
+  return (
+    <Autocomplete
+      className="species-picker"
+      size="small"
+      options={options}
+      value={selected}
+      blurOnSelect="touch"
+      onChange={(_, value) => onSelect(value)}
+      getOptionLabel={(o) => o.name}
+      isOptionEqualToValue={(a, b) => a.code === b.code}
+      filterOptions={(all, state) => {
+        const q = state.inputValue.trim().toLowerCase();
+        if (!q) return all;
+        return all.filter(
+          (o) =>
+            o.name.toLowerCase().includes(q) ||
+            o.scientific_name.toLowerCase().includes(q)
+        );
+      }}
+      renderOption={(optionProps, o) => (
+        <li {...optionProps} key={o.code}>
+          <span className="species-option">
+            <span>{o.name}</span>
+            <span className="species-option-share">
+              {formatPercent(o.frequency)}
+              {o.period === 'night' ? ' 🌙' : ''}
+            </span>
+          </span>
+        </li>
+      )}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          placeholder={`Search ${options.length} species`}
+          aria-label="Species"
+        />
+      )}
+      slotProps={{
+        popper: { style: { zIndex: 10001 } },
+        listbox: { style: { maxHeight: 'min(40vh, 320px)' } },
+      }}
+      noOptionsText="No match. Sensitive species such as the Puerto Rican Amazon are withheld by eBird."
+    />
+  );
+}
+
 export function SpeciesPanel(props: SpeciesPanelProps) {
   const { region, options, selected, data, month, period } = props;
   const [copied, setCopied] = useState(false);
+  // phones only: the panel is a bottom sheet that starts as a one-line summary over the map
+  const [expanded, setExpanded] = useState(false);
 
   if (region === undefined) {
     return (
@@ -196,46 +253,19 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   };
 
   return (
-    <div className="right-species-bar species-panel">
-      <h3>Find a species in {region.name}</h3>
-      <Autocomplete
-        className="species-picker"
-        size="small"
-        options={options}
-        value={selected}
-        onChange={(_, value) => props.onSelect(value)}
-        getOptionLabel={(o) => o.name}
-        isOptionEqualToValue={(a, b) => a.code === b.code}
-        filterOptions={(all, state) => {
-          const q = state.inputValue.trim().toLowerCase();
-          if (!q) return all;
-          return all.filter(
-            (o) =>
-              o.name.toLowerCase().includes(q) ||
-              o.scientific_name.toLowerCase().includes(q)
-          );
-        }}
-        renderOption={(optionProps, o) => (
-          <li {...optionProps} key={o.code}>
-            <span className="species-option">
-              <span>{o.name}</span>
-              <span className="species-option-share">
-                {formatPercent(o.frequency)}
-                {o.period === 'night' ? ' 🌙' : ''}
-              </span>
-            </span>
-          </li>
-        )}
-        renderInput={(params) => (
-          <TextField
-            {...params}
-            placeholder={`Search ${options.length} species`}
-            aria-label="Species"
-          />
-        )}
-        slotProps={{ popper: { style: { zIndex: 10001 } } }}
-        noOptionsText="No match. Sensitive species such as the Puerto Rican Amazon are withheld by eBird."
-      />
+    <div
+      className={`right-species-bar species-panel${
+        selected && !expanded ? ' collapsed' : ''
+      }`}
+    >
+      <h3 className="desktop-only">Find a species in {region.name}</h3>
+      <div className="desktop-only">
+        <SpeciesPicker
+          options={options}
+          selected={selected}
+          onSelect={props.onSelect}
+        />
+      </div>
 
       {!selected && (
         <p className="species-hint">
@@ -246,6 +276,27 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
 
       {selected && (
         <>
+          <button
+            type="button"
+            className="species-sheet-toggle mobile-only"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <span>
+              {data ? (
+                <>
+                  <strong>{formatPercent(data.totals.frequency)}</strong> of
+                  outings
+                  {ranked.length > 0
+                    ? ` · ${ranked.length} place${ranked.length === 1 ? '' : 's'}`
+                    : ''}
+                </>
+              ) : (
+                selected.name
+              )}
+            </span>
+            <span aria-hidden="true">{expanded ? '▾ Less' : '▴ More'}</span>
+          </button>
           <div className="species-months" role="group" aria-label="Month">
             <button
               type="button"
@@ -291,7 +342,10 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           {props.loading && !data && <p>Loading…</p>}
 
           {data && (
-            <div style={{ opacity: props.loading ? 0.5 : 1 }}>
+            <div
+              className="species-detail"
+              style={{ opacity: props.loading ? 0.5 : 1 }}
+            >
               <p className="species-summary">
                 <strong>{formatPercent(data.totals.frequency)}</strong> of{' '}
                 {data.period === 'night' ? 'after-dark ' : ''}outings in{' '}
@@ -330,7 +384,10 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                       >
                         <button
                           type="button"
-                          onClick={() => props.onClickCell(cell)}
+                          onClick={() => {
+                            props.onClickCell(cell);
+                            setExpanded(false); // phones: get out of the way of the map
+                          }}
                           onMouseEnter={() => props.onHoverCell(cell)}
                           onMouseLeave={() => props.onHoverCell(null)}
                           onFocus={() => props.onHoverCell(cell)}
@@ -367,13 +424,17 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             </div>
           )}
 
-          <Legend />
-          <button type="button" className="species-share" onClick={copyLink}>
-            {copied ? 'Link copied' : '🔗 Copy link to this map'}
-          </button>
+          <div className="species-detail">
+            <Legend />
+            <button type="button" className="species-share" onClick={copyLink}>
+              {copied ? 'Link copied' : '🔗 Copy link to this map'}
+            </button>
+          </div>
         </>
       )}
-      <HowToRead region={region} />
+      <div className="species-detail">
+        <HowToRead region={region} />
+      </div>
     </div>
   );
 }
