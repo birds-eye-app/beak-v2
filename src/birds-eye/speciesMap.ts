@@ -206,7 +206,8 @@ export function parseSpeciesLink(search: string): SpeciesLink {
   const region = q.get('region');
   const species = q.get('species');
   return {
-    region: region && /^[A-Z]{2}$/.test(region) ? region : null,
+    region:
+      region && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(region) ? region : null,
     species: species && /^[a-z0-9]{3,12}$/.test(species) ? species : null,
     month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
     period: period === 'day' || period === 'night' ? period : 'auto',

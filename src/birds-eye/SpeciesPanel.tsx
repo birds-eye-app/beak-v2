@@ -21,6 +21,8 @@ const LIST_LENGTH = 25;
 export type SpeciesPanelProps = {
   /** undefined while loading, null when the backend has no species map (yet) */
   region: SpeciesMapRegion | null | undefined;
+  regions: SpeciesMapRegion[];
+  onRegion: (code: string) => void;
   options: SpeciesOption[];
   selected: SpeciesOption | null;
   onSelect: (species: SpeciesOption | null) => void;
@@ -147,9 +149,9 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
       <p>
         Owls and nightjars are mapped from outings that started after 6 pm. A
         month shows the three months around it. Sensitive species whose
-        locations eBird withholds (in Puerto Rico, the Puerto Rican Amazon)
-        cannot be mapped, and data ends with the {region.release.slice(3)}{' '}
-        release.
+        locations eBird withholds
+        {region.code === 'PR' ? ' (here, the Puerto Rican Amazon)' : ''} cannot
+        be mapped, and data ends with the {region.release.slice(3)} release.
       </p>
       <p className="species-citation">
         Data: eBird Basic Dataset, Cornell Lab of Ornithology.
@@ -166,50 +168,72 @@ export function SpeciesPicker({
   options,
   selected,
   onSelect,
-}: Pick<SpeciesPanelProps, 'options' | 'selected' | 'onSelect'>) {
+  region,
+  regions,
+  onRegion,
+}: Pick<
+  SpeciesPanelProps,
+  'options' | 'selected' | 'onSelect' | 'region' | 'regions' | 'onRegion'
+>) {
   return (
-    <Autocomplete
-      className="species-picker"
-      size="small"
-      options={options}
-      value={selected}
-      blurOnSelect="touch"
-      onChange={(_, value) => onSelect(value)}
-      getOptionLabel={(o) => o.name}
-      isOptionEqualToValue={(a, b) => a.code === b.code}
-      filterOptions={(all, state) => {
-        const q = state.inputValue.trim().toLowerCase();
-        if (!q) return all;
-        return all.filter(
-          (o) =>
-            o.name.toLowerCase().includes(q) ||
-            o.scientific_name.toLowerCase().includes(q)
-        );
-      }}
-      renderOption={(optionProps, o) => (
-        <li {...optionProps} key={o.code}>
-          <span className="species-option">
-            <span>{o.name}</span>
-            <span className="species-option-share">
-              {formatPercent(o.frequency)}
-              {o.period === 'night' ? ' 🌙' : ''}
+    <>
+      {region && regions.length > 1 && (
+        <select
+          className="species-region"
+          aria-label="Region"
+          value={region.code}
+          onChange={(e) => onRegion(e.target.value)}
+        >
+          {regions.map((r) => (
+            <option key={r.code} value={r.code}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      )}
+      <Autocomplete
+        className="species-picker"
+        size="small"
+        options={options}
+        value={selected}
+        blurOnSelect="touch"
+        onChange={(_, value) => onSelect(value)}
+        getOptionLabel={(o) => o.name}
+        isOptionEqualToValue={(a, b) => a.code === b.code}
+        filterOptions={(all, state) => {
+          const q = state.inputValue.trim().toLowerCase();
+          if (!q) return all;
+          return all.filter(
+            (o) =>
+              o.name.toLowerCase().includes(q) ||
+              o.scientific_name.toLowerCase().includes(q)
+          );
+        }}
+        renderOption={(optionProps, o) => (
+          <li {...optionProps} key={o.code}>
+            <span className="species-option">
+              <span>{o.name}</span>
+              <span className="species-option-share">
+                {formatPercent(o.frequency)}
+                {o.period === 'night' ? ' 🌙' : ''}
+              </span>
             </span>
-          </span>
-        </li>
-      )}
-      renderInput={(params) => (
-        <TextField
-          {...params}
-          placeholder={`Search ${options.length} species`}
-          aria-label="Species"
-        />
-      )}
-      slotProps={{
-        popper: { style: { zIndex: 10001 } },
-        listbox: { style: { maxHeight: 'min(40vh, 320px)' } },
-      }}
-      noOptionsText="No match. Sensitive species such as the Puerto Rican Amazon are withheld by eBird."
-    />
+          </li>
+        )}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            placeholder={`Search ${options.length} species`}
+            aria-label="Species"
+          />
+        )}
+        slotProps={{
+          popper: { style: { zIndex: 10001 } },
+          listbox: { style: { maxHeight: 'min(40vh, 320px)' } },
+        }}
+        noOptionsText="No match. Sensitive species whose locations eBird withholds cannot be mapped."
+      />
+    </>
   );
 }
 
@@ -258,12 +282,19 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
         selected && !expanded ? ' collapsed' : ''
       }`}
     >
-      <h3 className="desktop-only">Find a species in {region.name}</h3>
+      <h3 className="desktop-only">
+        {props.regions.length > 1
+          ? 'Find a species'
+          : `Find a species in ${region.name}`}
+      </h3>
       <div className="desktop-only">
         <SpeciesPicker
           options={options}
           selected={selected}
           onSelect={props.onSelect}
+          region={region}
+          regions={props.regions}
+          onRegion={props.onRegion}
         />
       </div>
 

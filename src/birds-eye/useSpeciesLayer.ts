@@ -68,6 +68,7 @@ export function useSpeciesLayer({
   const [region, setRegion] = useState<SpeciesMapRegion | null | undefined>(
     undefined
   );
+  const [regions, setRegions] = useState<SpeciesMapRegion[]>([]);
   const [options, setOptions] = useState<SpeciesOption[]>([]);
   const [selected, setSelected] = useState<SpeciesOption | null>(null);
   const [month, setMonth] = useState(link.month);
@@ -95,13 +96,13 @@ export function useSpeciesLayer({
     (async () => {
       try {
         const meta = await fetchSpeciesMapMeta();
-        const regions = meta.regions ?? [];
+        const all = meta.regions ?? [];
         const found =
-          regions.find((r) => r.code === (link.region ?? DEFAULT_REGION)) ??
-          regions[0];
+          all.find((r) => r.code === (link.region ?? DEFAULT_REGION)) ?? all[0];
         if (!meta.ready || !found) throw new Error('no species map regions');
         const species = await fetchSpeciesOptions(found.code);
         if (cancelled) return;
+        setRegions(all);
         setOptions(species);
         setSelected(species.find((s) => s.code === link.species) ?? null);
         setRegion(found);
@@ -156,13 +157,16 @@ export function useSpeciesLayer({
     setSpeciesData(mapRef.current, data);
   }, [data, mapLoaded, mapRef, controllerRef]);
 
-  // Frame the region once per map, when the layer is first shown on it.
+  // Frame the region once per map (and again when the region changes) while the layer is shown.
   const framedRef = useRef<Map | undefined>(undefined);
+  const framedRegionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const map = mapRef.current;
     if (!active || !mapLoaded || !map || !region) return;
-    if (framedRef.current === map) return;
+    if (framedRef.current === map && framedRegionRef.current === region.code)
+      return;
     framedRef.current = map;
+    framedRegionRef.current = region.code;
     const [west, south, east, north] = region.bbox;
     map.fitBounds(
       [
@@ -204,8 +208,31 @@ export function useSpeciesLayer({
     }
   }, [active, region, selected, month, period]);
 
+  // Another region: its own species list. The chosen species carries over when it occurs there.
+  const changeRegion = useCallback(
+    async (code: string) => {
+      const next = regions.find((r) => r.code === code);
+      if (!next || next.code === region?.code) return;
+      try {
+        const species = await fetchSpeciesOptions(next.code);
+        setOptions(species);
+        setSelected(
+          (current) => species.find((s) => s.code === current?.code) ?? null
+        );
+        setPeriod('auto');
+        setRegion(next);
+      } catch (e) {
+        console.error('Species list failed:', e);
+        setError('Could not load that region. Please try again.');
+      }
+    },
+    [regions, region]
+  );
+
   const panelProps: SpeciesPanelProps = {
     region,
+    regions,
+    onRegion: changeRegion,
     options,
     selected,
     onSelect: (species) => {

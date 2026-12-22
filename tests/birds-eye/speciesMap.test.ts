@@ -137,6 +137,13 @@ describe('shareable links', () => {
     expect(buildSpeciesLink({ ...link, species: null })).toBe('');
   });
 
+  it('accepts a state or province as the region', () => {
+    expect(parseSpeciesLink('?region=US-NY&species=purtod1').region).toBe(
+      'US-NY'
+    );
+    expect(parseSpeciesLink('?region=US-new-york').region).toBeNull();
+  });
+
   it('ignores anything malformed', () => {
     expect(
       parseSpeciesLink('?region=pr&species=<script>&month=13&period=dusk')
