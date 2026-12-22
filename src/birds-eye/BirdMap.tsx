@@ -1142,6 +1142,9 @@ export function BirdMap() {
                 options={speciesPanelProps.options}
                 selected={speciesPanelProps.selected}
                 onSelect={speciesPanelProps.onSelect}
+                region={speciesPanelProps.region}
+                regions={speciesPanelProps.regions}
+                onRegion={speciesPanelProps.onRegion}
               />
             </div>
           )}
