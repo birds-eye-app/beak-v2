@@ -433,7 +433,8 @@ input[type='radio']:checked::before {
 .species-endemic {
   margin: 0 0 6px;
   font-size: 12.5px;
-  color: #5b21b6;
+  /* the panel is dark: a light tint of the map's purple, not the dark one used on white */
+  color: #e2d0f8;
 }
 
 .species-option-share {

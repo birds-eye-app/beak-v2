@@ -9,16 +9,21 @@ import {
   endemicSentence,
   endemicTag,
   formatPercent,
+  hotspotsToGeoJson,
   foundBounds,
   parseSpeciesLink,
   placeName,
   scaleForZoom,
   SpeciesCell,
   SpeciesCellsResponse,
+  SpeciesHotspot,
   supportNote,
   supportReason,
 } from '../../src/birds-eye/speciesMap';
-import { cellPopupHtml } from '../../src/birds-eye/speciesLayer';
+import {
+  cellPopupHtml,
+  hotspotPopupHtml,
+} from '../../src/birds-eye/speciesLayer';
 
 const cell = (over: Partial<SpeciesCell> = {}): SpeciesCell => ({
   lat: 17.96,
@@ -230,6 +235,44 @@ describe('endemic markers', () => {
     expect(endemicSentence(e({ range: 'tiny', range_cells: 5 }))).toBe(
       'Tiny range: nearly all its records anywhere are in 5 areas about 27 km across.'
     );
+  });
+});
+
+describe('hotspot pins', () => {
+  const hotspot: SpeciesHotspot = {
+    id: 'L123',
+    name: 'Bosque <Estatal>',
+    lat: 18.15,
+    lon: -66.77,
+    checklists: 38,
+    found: 33,
+    frequency: 0.8684,
+    low: 0.7267,
+    high: 0.9425,
+    observers: 21,
+    observers_effective: 11.1,
+    observers_found: 16,
+    support: 'strong',
+    rank: 1,
+  };
+
+  it('labels a pin with the name and its share of outings', () => {
+    const [feature] = hotspotsToGeoJson([hotspot]);
+    expect(feature.geometry).toEqual({
+      type: 'Point',
+      coordinates: [-66.77, 18.15],
+    });
+    expect(feature.properties?.label).toBe('Bosque <Estatal>\n87%');
+  });
+
+  it('describes a hotspot with its own numbers and a link to eBird', () => {
+    const html = hotspotPopupHtml(hotspot, 'Puerto Rican Woodpecker', 'day');
+    expect(html).toContain('Bosque &lt;Estatal&gt;');
+    expect(html).toContain(
+      '<strong>87%</strong> of outings here found Puerto Rican Woodpecker (33 of 38 outings).'
+    );
+    expect(html).toContain('38 outings by 21 observers.');
+    expect(html).toContain('L123');
   });
 });
 

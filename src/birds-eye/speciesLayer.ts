@@ -8,11 +8,14 @@ import {
   cellId,
   cellLabel,
   cellsToGeoJson,
+  FINE_ZOOM,
   formatPercent,
   FREQUENCY_STOPS,
+  hotspotsToGeoJson,
   zoomInTarget,
   SpeciesCell,
   SpeciesCellsResponse,
+  SpeciesHotspot,
   SUPPORT_LABEL,
   SUPPORT_OPACITY,
   supportReason,
@@ -23,7 +26,48 @@ const FILL = `${SOURCE}.fill`;
 const ABSENT = `${SOURCE}.absent`;
 const OUTLINE = `${SOURCE}.outline`;
 const HIGHLIGHT = `${SOURCE}.highlight`;
-export const speciesLayerIds = [FILL, ABSENT, OUTLINE, HIGHLIGHT];
+const HOTSPOTS = `${SOURCE}.hotspots`;
+const PINS = `${SOURCE}.pins`;
+const PIN_LABELS = `${SOURCE}.pin-labels`;
+export const speciesLayerIds = [
+  FILL,
+  ABSENT,
+  OUTLINE,
+  HIGHLIGHT,
+  PINS,
+  PIN_LABELS,
+];
+const LABEL_ZOOM = 11; // hotspot names appear from here in
+
+// what the pins on each map currently stand for, so a tap can describe one
+type PinContext = {
+  byId: Record<string, SpeciesHotspot>;
+  speciesName: string;
+  period: string;
+};
+const pinContext = new WeakMap<Map, PinContext>();
+
+/** What the card says about one hotspot. Pure, so it can be tested. */
+export function hotspotPopupHtml(
+  h: SpeciesHotspot,
+  speciesName: string,
+  period: string
+): string {
+  const outings = `${h.found.toLocaleString()} of ${h.checklists.toLocaleString()} ${
+    period === 'night' ? 'after-dark ' : ''
+  }outings`;
+  const observers = `${h.observers.toLocaleString()} observer${h.observers === 1 ? '' : 's'}`;
+  return [
+    '<div class="species-popup">',
+    `<h4>${escapeHtml(h.name)}</h4>`,
+    '<p class="species-popup-area">eBird hotspot</p>',
+    `<p><strong>${formatPercent(h.frequency)}</strong> of outings here found ${escapeHtml(speciesName)} (${outings}).</p>`,
+    `<p>Likely range ${formatPercent(h.low)}–${formatPercent(h.high)}.</p>`,
+    `<p class="species-popup-support"><strong>${SUPPORT_LABEL[h.support]}.</strong> ${h.checklists.toLocaleString()} outings by ${observers}.</p>`,
+    `<a class="ebird-hotspot-link" href="${hotspotUrl(h.id)}" target="_blank" rel="noreferrer">Open on eBird ↗</a>`,
+    '</div>',
+  ].join('\n');
+}
 
 const FOUND: mapboxgl.FilterSpecification = ['>', ['get', 'found'], 0];
 const NOT_FOUND: mapboxgl.FilterSpecification = ['==', ['get', 'found'], 0];
@@ -188,6 +232,58 @@ export function addSpeciesLayers(
     },
     firstSymbol
   );
+  // Hotspot pins, from the zoom where the 2 km squares take over: which places in a square.
+  map.addSource(HOTSPOTS, {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: [] },
+  });
+  map.addLayer({
+    id: PINS,
+    type: 'circle',
+    source: HOTSPOTS,
+    minzoom: FINE_ZOOM,
+    layout: { visibility, 'circle-sort-key': ['-', 0, ['get', 'sort']] },
+    paint: {
+      'circle-color': [
+        'interpolate',
+        ['linear'],
+        ['get', 'frequency'],
+        ...FREQUENCY_STOPS.flat(),
+      ],
+      'circle-radius': [
+        'match',
+        ['get', 'support'],
+        'strong',
+        7,
+        'some',
+        5.5,
+        4,
+      ],
+      'circle-opacity': ['match', ['get', 'support'], 'thin', 0.6, 1],
+      'circle-stroke-color': '#111827',
+      'circle-stroke-width': ['match', ['get', 'support'], 'thin', 0.75, 1.5],
+    },
+  });
+  map.addLayer({
+    id: PIN_LABELS,
+    type: 'symbol',
+    source: HOTSPOTS,
+    minzoom: LABEL_ZOOM,
+    layout: {
+      visibility,
+      'text-field': ['get', 'label'],
+      'text-size': 11,
+      'text-anchor': 'top',
+      'text-offset': [0, 0.8],
+      'text-max-width': 9,
+      'symbol-sort-key': ['get', 'sort'],
+    },
+    paint: {
+      'text-color': '#111827',
+      'text-halo-color': '#ffffff',
+      'text-halo-width': 1.5,
+    },
+  });
   map.addLayer({
     id: HIGHLIGHT,
     type: 'line',
@@ -245,9 +341,45 @@ export function addSpeciesLayers(
       setSpeciesHighlight(map, hit.id);
     }
   });
+  // a pin sits on top of its square: a tap near one is about the hotspot
+  const pinAt = (e: mapboxgl.MapMouseEvent) => {
+    const context = pinContext.get(map);
+    if (!context || map.getZoom() < FINE_ZOOM) return undefined;
+    const feature = map.queryRenderedFeatures(
+      [
+        [e.point.x - 9, e.point.y - 9],
+        [e.point.x + 9, e.point.y + 9],
+      ],
+      { layers: [PINS] }
+    )[0];
+    const hotspot = context.byId[feature?.properties?.id as string];
+    return hotspot ? { hotspot, context } : undefined;
+  };
+
   map.on('click', (e) => {
     if (!map.getLayer(FILL)) return;
     if (map.getLayoutProperty(FILL, 'visibility') !== 'visible') return;
+    const onPin = pinAt(e);
+    if (onPin) {
+      hover.remove();
+      pinned?.remove();
+      setSpeciesHighlight(map, null);
+      const popup = new mapboxgl.Popup({ maxWidth: '280px', offset: 10 })
+        .setLngLat([onPin.hotspot.lon, onPin.hotspot.lat])
+        .setHTML(
+          hotspotPopupHtml(
+            onPin.hotspot,
+            onPin.context.speciesName,
+            onPin.context.period
+          )
+        )
+        .addTo(map);
+      popup.on('close', () => {
+        if (pinned === popup) pinned = null;
+      });
+      pinned = popup;
+      return;
+    }
     const hit = cardFor(e);
     if (!hit) return;
     const scale = hit.response.scale ?? 1;
@@ -310,6 +442,25 @@ export function setSpeciesData(
   source?.setData({
     type: 'FeatureCollection',
     features: response ? cellsToGeoJson(response) : [],
+  });
+}
+
+/** The hotspot pins for the current selection (none: an empty list). */
+export function setSpeciesHotspots(
+  map: Map,
+  hotspots: SpeciesHotspot[],
+  speciesName = '',
+  period = 'day'
+) {
+  pinContext.set(map, {
+    byId: Object.fromEntries(hotspots.map((h) => [h.id, h])),
+    speciesName,
+    period,
+  });
+  const source = map.getSource(HOTSPOTS) as GeoJSONSource | undefined;
+  source?.setData({
+    type: 'FeatureCollection',
+    features: hotspotsToGeoJson(hotspots),
   });
 }
 

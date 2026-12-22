@@ -12,6 +12,7 @@ import {
 import type { SpeciesPanelProps } from './SpeciesPanel';
 import {
   setSpeciesData,
+  setSpeciesHotspots,
   setSpeciesHighlight,
   SpeciesLayerController,
 } from './speciesLayer';
@@ -22,12 +23,14 @@ import {
   MapScale,
   scaleForZoom,
   fetchSpeciesCells,
+  fetchSpeciesHotspots,
   fetchSpeciesMapMeta,
   fetchSpeciesOptions,
   parseSpeciesLink,
   Period,
   SpeciesCell,
   SpeciesCellsResponse,
+  SpeciesHotspot,
   SpeciesMapRegion,
   SpeciesOption,
 } from './speciesMap';
@@ -253,6 +256,41 @@ export function useSpeciesLayer({
       { padding: framePadding(), duration: 0 }
     );
   }, [active, mapLoaded, region, mapRef]);
+
+  // Hotspot pins for the selection: asked for the first time the map is zoomed in far enough to
+  // show them, kept for as long as the selection is. No pins is a fine answer (a backend without
+  // hotspot tables, or a failed request): the squares are the whole picture on their own.
+  const [hotspots, setHotspots] = useState<SpeciesHotspot[]>([]);
+  const pinsFor = useRef<SpeciesCellsResponse | null>(null);
+  useEffect(() => {
+    if (!data) {
+      pinsFor.current = null;
+      setHotspots([]);
+      return;
+    }
+    if (scale !== 1 || pinsFor.current === data) return;
+    pinsFor.current = data;
+    setHotspots([]);
+    fetchSpeciesHotspots(
+      data.region,
+      data.species.code,
+      data.month,
+      data.period
+    )
+      .then((response) => {
+        if (pinsFor.current === data) setHotspots(response.hotspots ?? []);
+      })
+      .catch((e) => console.warn('No hotspot pins:', e));
+  }, [data, scale]);
+  useEffect(() => {
+    if (!mapLoaded || !mapRef.current) return;
+    setSpeciesHotspots(
+      mapRef.current,
+      hotspots,
+      data?.species.name,
+      data?.period
+    );
+  }, [hotspots, data, mapLoaded, mapRef]);
 
   // Frame where the species is found, once per species: a coastal bird in a whole state is a few
   // specks otherwise. Changing the month or the time of day keeps the view the user has.
