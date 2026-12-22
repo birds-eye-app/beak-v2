@@ -199,6 +199,69 @@ export function endemicSentence(
   return parts.join(' ');
 }
 
+/**
+ * One eBird hotspot where the species was found, with its own share of outings: the same numbers
+ * and the same support rule as a square, over the outings filed at that hotspot. A square says
+ * whereabouts; these say which of the places in it.
+ */
+export type SpeciesHotspot = {
+  id: string; // eBird locality id
+  name: string;
+  lat: number;
+  lon: number;
+  checklists: number;
+  found: number;
+  frequency: number;
+  low: number;
+  high: number;
+  observers: number;
+  observers_effective: number;
+  observers_found: number;
+  support: Support;
+  rank?: number;
+};
+
+export type SpeciesHotspotsResponse = {
+  region: string;
+  species: string;
+  period: Period;
+  month: number;
+  available: boolean; // false when the backend has no hotspot tables
+  hotspots: SpeciesHotspot[];
+};
+
+export const fetchSpeciesHotspots = (
+  region: string,
+  species: string,
+  month: number,
+  period: Period | 'auto'
+) =>
+  getJson<SpeciesHotspotsResponse>('v1/species_map/hotspots', {
+    region,
+    species,
+    month,
+    period,
+  });
+
+/** Hotspots as points; the label is the name with the share of outings under it. */
+export function hotspotsToGeoJson(
+  hotspots: SpeciesHotspot[]
+): Feature<Geometry, GeoJsonProperties>[] {
+  return hotspots.map((h) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
+    properties: {
+      id: h.id,
+      name: h.name,
+      label: `${h.name}\n${formatPercent(h.frequency)}`,
+      frequency: h.frequency,
+      support: h.support,
+      // labels and dots of the most reliable hotspots win where they collide
+      sort: -h.low,
+    },
+  }));
+}
+
 /** A stable id for a square, used to link the list, the map and the hover outline. */
 export const cellId = (cell: Pick<SpeciesCell, 'lat' | 'lon'>) =>
   `${cell.lat.toFixed(4)},${cell.lon.toFixed(4)}`;
