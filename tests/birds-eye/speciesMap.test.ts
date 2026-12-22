@@ -5,9 +5,13 @@ import {
   cellId,
   cellLabel,
   cellsToGeoJson,
+  Endemism,
+  endemicSentence,
+  endemicTag,
   formatPercent,
   foundBounds,
   parseSpeciesLink,
+  placeName,
   scaleForZoom,
   SpeciesCell,
   SpeciesCellsResponse,
@@ -182,6 +186,50 @@ describe('bigger squares from further out', () => {
     expect(html).toContain('Found in 2 of the 9 places birded here.');
     expect(html).toContain('Zoom in for the places.');
     expect(html).not.toContain('eBird hotspot');
+  });
+});
+
+describe('endemic markers', () => {
+  const e = (over: Partial<Endemism>): Endemism => ({
+    level: null,
+    place: null,
+    range: null,
+    range_cells: 300,
+    country_share: 0.5,
+    ...over,
+  });
+
+  it('tags a species in the list', () => {
+    expect(
+      endemicTag(e({ level: 'endemic', place: 'MX', range: 'tiny' }))
+    ).toBe('★ endemic · tiny range');
+    expect(endemicTag(e({ level: 'near', place: 'MX' }))).toBe(
+      '☆ near-endemic'
+    );
+    expect(endemicTag(e({ range: 'small' }))).toBe('small range');
+    expect(endemicTag(null)).toBe('');
+  });
+
+  it('names the place and says what the range means', () => {
+    expect(placeName('MX')).toBe('Mexico');
+    expect(placeName('US')).toBe('the US');
+    expect(placeName('US-NY', [{ code: 'US-NY', name: 'New York' }])).toBe(
+      'New York'
+    );
+    expect(
+      endemicSentence(
+        e({ level: 'endemic', place: 'MX', range: 'tiny', range_cells: 2 })
+      )
+    ).toBe(
+      '★ Found only in Mexico. Tiny range: nearly all its records anywhere are in 2 areas about 27 km across.'
+    );
+    expect(
+      endemicSentence(e({ level: 'near', place: 'MX', country_share: 0.942 }))
+    ).toBe('☆ Almost only in Mexico: 94% of its records worldwide.');
+    // astride a border: a tiny range, endemic to neither side
+    expect(endemicSentence(e({ range: 'tiny', range_cells: 5 }))).toBe(
+      'Tiny range: nearly all its records anywhere are in 5 areas about 27 km across.'
+    );
   });
 });
 
