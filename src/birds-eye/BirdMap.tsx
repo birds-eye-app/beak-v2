@@ -212,7 +212,7 @@ const HotspotsList = ({
   onHotspotHover?: (hotspot: PopularHotspot | null) => void;
   hoveredHotspotId?: string | null;
 }) => {
-  const topHotspots = visibleHotspots
+  const topHotspots = [...visibleHotspots]
     .sort((a, b) =>
       activeLayerId === RootLayerIDs.LikelyCommonSpecies
         ? (b.likely_common_and_uncommon_species_count || 0) -
@@ -323,9 +323,13 @@ function filterResponseToSpecies(
 
 export type SpeciesFilter = 'all' | 'none' | string[];
 
+/** How far out to ask for hotspots: roughly what the viewport shows at this zoom. */
+const hotspotRadiusKm = (zoom: number) =>
+  Math.max(10, Math.min(1000, 200 / Math.pow(2, zoom - 8)));
+
 export function BirdMap() {
   const mapRef = useRef<Map | undefined>(undefined);
-  const mapContainerRef = useRef<HTMLElement>(null);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
   const geocoderContainerRef = useRef<HTMLDivElement>(null);
 
   const [center, setCenter] = useState(INITIAL_CENTER);
@@ -343,6 +347,7 @@ export function BirdMap() {
   const [fileId, setFileId] = useState(savedData?.fileId ?? '');
   const [showLoading, setShowLoading] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(!savedData);
+  const [uploadExpired, setUploadExpired] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
   const [visibleSpecies, setVisibleSpecies] = useState<Lifer[]>([]);
   // debouncing this since it seems to flicker a lot due to rendering?
@@ -378,11 +383,14 @@ export function BirdMap() {
       ? { lng: homeLocation.longitude, lat: homeLocation.latitude }
       : INITIAL_CENTER;
 
-    mapRef.current = new mapboxgl.Map({
+    const map = new mapboxgl.Map({
       container: mapContainerRef.current!,
       center: initialCenter,
       zoom: INITIAL_ZOOM,
     });
+    mapRef.current = map;
+    // set by the cleanup below: fetches that resolve after the map is gone must not touch it
+    let removed = false;
 
     // Add location search control to custom container
     const geocoder = new MapboxGeocoder({
@@ -397,7 +405,7 @@ export function BirdMap() {
     }
     // Manually handle result since geocoder is in custom container
     geocoder.on('result', (e: { result: { center: [number, number] } }) => {
-      mapRef.current?.flyTo({
+      map.flyTo({
         center: e.result.center,
         zoom: 12,
         speed: 2.5,
@@ -405,25 +413,36 @@ export function BirdMap() {
       });
     });
 
-    mapRef.current!.on('load', () => {
-      fetchLifers(initialCenter.lat, initialCenter.lng, fileId).then((data) => {
-        const lifersFeatures = lifersToGeoJson(data);
-        addSourceAndLayer(
-          mapRef.current!,
-          RootLayerIDs.HistoricalLifers,
-          lifersFeatures,
-          activeLayerId === RootLayerIDs.HistoricalLifers ? 'visible' : 'none'
-        );
-      });
+    map.on('load', () => {
+      fetchLifers(initialCenter.lat, initialCenter.lng, fileId)
+        .then((data) => {
+          if (removed) return;
+          addSourceAndLayer(
+            map,
+            RootLayerIDs.HistoricalLifers,
+            lifersToGeoJson(data),
+            activeLayerId === RootLayerIDs.HistoricalLifers ? 'visible' : 'none'
+          );
+        })
+        .catch((error) => {
+          // The backend keeps uploads in memory, so a fileId saved in localStorage stops
+          // working once it restarts. Ask for the CSV again instead of showing an empty map.
+          console.warn('Saved upload is no longer available:', error);
+          if (removed) return;
+          localStorage.removeItem(STORAGE_KEY);
+          setUploadExpired(true);
+          setFileId('');
+          setShowUploadModal(true);
+        });
 
       fetchRegionalAndNearbyLifers(
         initialCenter.lat,
         initialCenter.lng,
         fileId
       ).then((data) => {
-        if (!data) return;
+        if (!data || removed) return;
         addSourceAndLayer(
-          mapRef.current!,
+          map,
           RootLayerIDs.NewLifers,
           nearbyObservationsToGeoJson(
             filterResponseToSpecies(data, speciesFilter)
@@ -432,59 +451,50 @@ export function BirdMap() {
         );
       });
 
-      // Calculate dynamic radius based on zoom level and fetch popular hotspots
-      const currentZoom = mapRef.current!.getZoom();
-      const radiusKm = Math.max(
-        10,
-        Math.min(1000, 200 / Math.pow(2, currentZoom - 8))
-      );
       fetchPopularHotspots(
         initialCenter.lat,
         initialCenter.lng,
-        radiusKm,
+        hotspotRadiusKm(map.getZoom()),
         selectedMonth
       ).then((data) => {
-        if (!data) return;
-        addSourceAndLayer(
-          mapRef.current!,
+        if (removed) return;
+        const features = hotspotsToGeoJson(data);
+        // the two hotspot layers are different views of the same data
+        for (const layerId of [
           RootLayerIDs.PopularHotspots,
-          hotspotsToGeoJson(data),
-          activeLayerId === RootLayerIDs.PopularHotspots ? 'visible' : 'none'
-        );
-
-        // Also add the likely common species layer using the same data
-        addSourceAndLayer(
-          mapRef.current!,
           RootLayerIDs.LikelyCommonSpecies,
-          hotspotsToGeoJson(data),
-          activeLayerId === RootLayerIDs.LikelyCommonSpecies
-            ? 'visible'
-            : 'none'
-        );
+        ]) {
+          addSourceAndLayer(
+            map,
+            layerId,
+            features,
+            activeLayerId === layerId ? 'visible' : 'none'
+          );
+        }
       });
 
       setMapLoaded(true);
     });
 
     // update map state on move so that we can use the lat/long values elsewhere (fetching data, etc)
-    mapRef.current!.on('move', () => {
-      const mapCenter = mapRef.current!.getCenter();
-      const mapZoom = mapRef.current!.getZoom();
-
-      // update state
+    map.on('move', () => {
+      const mapCenter = map.getCenter();
       setCenter({ lng: mapCenter.lng, lat: mapCenter.lat });
-      setZoom(mapZoom);
+      setZoom(map.getZoom());
     });
 
     return () => {
-      mapRef.current!.remove();
+      removed = true;
+      setMapLoaded(false);
+      mapRef.current = undefined;
+      map.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileId, homeLocation]);
+  }, [fileId, homeLocation, mapboxToken]);
 
   useEffect(() => {
-    if (!mapRef.current) return;
-    // const timeOfLastRender = performance.now();
+    if (!mapLoaded || !mapRef.current) return;
+    const map = mapRef.current;
     const markers: { [key: string]: Marker } = {};
     const markersOnScreen: { [key: string]: { [key: string]: Marker } } = {};
 
@@ -541,9 +551,9 @@ export function BirdMap() {
             ...(JSON.parse(feature.properties.lifers) as Lifer[])
           );
         }
-
-        setVisibleSpecies(visibleSpeciesTemp);
       });
+
+      setVisibleSpecies(visibleSpeciesTemp);
     };
 
     const updateVisibleHotspots = () => {
@@ -643,13 +653,22 @@ export function BirdMap() {
     };
 
     // after the GeoJSON data is loaded, update markers on the screen on every frame
-    mapRef.current!.on('render', () => {
-      if (!mapRef.current!.isSourceLoaded(activeLayerId)) return;
+    const onRender = () => {
+      if (!map.getSource(activeLayerId) || !map.isSourceLoaded(activeLayerId))
+        return;
       updateVisibleSpecies();
       updateVisibleHotspots();
       updateMarkers();
-    });
-  }, [activeLayerId]);
+    };
+    map.on('render', onRender);
+
+    // Without this every layer switch left another render handler running for the old layer,
+    // and the old layer's cluster markers stayed on the map.
+    return () => {
+      map.off('render', onRender);
+      Object.values(markers).forEach((marker) => marker.remove());
+    };
+  }, [activeLayerId, mapLoaded]);
 
   const visibleSpeciesWithLocation = useMemo(() => {
     return groupVisibleSpeciesByLocation(debouncedVisibleSpecies);
@@ -758,15 +777,25 @@ export function BirdMap() {
         );
 
         // Bring hovered marker to front by setting high sort key
+        // Default: biggest value drawn first (negative for descending)
+        const defaultSortKey = [
+          '-',
+          [
+            'get',
+            layerId === RootLayerIDs.PopularHotspots
+              ? 'checklist_count'
+              : 'likely_common_and_uncommon_species_count',
+          ],
+        ];
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const sortKeyExpression: any = hoveredHotspotId
           ? [
               'case',
               ['==', ['get', 'location_id'], hoveredHotspotId],
               10000, // Very high value to render on top
-              ['-', ['get', 'checklist_count']], // Default: sort by popularity (negative for descending)
+              defaultSortKey,
             ]
-          : ['-', ['get', 'checklist_count']];
+          : defaultSortKey;
 
         mapRef.current!.setLayoutProperty(
           circleLayerId,
@@ -812,7 +841,7 @@ export function BirdMap() {
     )
       .then((data) => {
         if (!data) return;
-        const lifersSource = mapRef.current!.getSource(
+        const lifersSource = mapRef.current?.getSource(
           RootLayerIDs.NewLifers
         ) as GeoJSONSource | undefined;
         if (!lifersSource) return;
@@ -847,11 +876,7 @@ export function BirdMap() {
     if (!fileId) return;
 
     setShowLoading(true);
-    // Calculate dynamic radius based on debounced zoom level
-    const radiusKm = Math.max(
-      10,
-      Math.min(1000, 200 / Math.pow(2, debouncedZoom - 8))
-    );
+    const radiusKm = hotspotRadiusKm(debouncedZoom);
 
     fetchPopularHotspots(
       debouncedCenter.lat,
@@ -860,28 +885,16 @@ export function BirdMap() {
       selectedMonth
     )
       .then((data) => {
-        if (!data) return;
-
-        // Update popular hotspots source
-        const hotspotsSource = mapRef.current!.getSource(
-          RootLayerIDs.PopularHotspots
-        ) as GeoJSONSource | undefined;
-        if (hotspotsSource) {
-          hotspotsSource.setData({
-            type: 'FeatureCollection',
-            features: hotspotsToGeoJson(data),
-          });
-        }
-
-        // Update likely common species source (uses same data)
-        const likelySpeciesSource = mapRef.current!.getSource(
-          RootLayerIDs.LikelyCommonSpecies
-        ) as GeoJSONSource | undefined;
-        if (likelySpeciesSource) {
-          likelySpeciesSource.setData({
-            type: 'FeatureCollection',
-            features: hotspotsToGeoJson(data),
-          });
+        const features = hotspotsToGeoJson(data);
+        // the two hotspot layers are different views of the same data
+        for (const layerId of [
+          RootLayerIDs.PopularHotspots,
+          RootLayerIDs.LikelyCommonSpecies,
+        ]) {
+          const source = mapRef.current?.getSource(layerId) as
+            | GeoJSONSource
+            | undefined;
+          source?.setData({ type: 'FeatureCollection', features });
         }
       })
       .finally(() => {
@@ -940,9 +953,9 @@ export function BirdMap() {
     (fileId: string, homeLocationData?: HomeLocationInfo) => {
       setFileId(fileId);
       setShowUploadModal(false);
-      if (homeLocationData) {
-        setHomeLocation(homeLocationData);
-      }
+      setUploadExpired(false);
+      // a new CSV without a home location must not keep the previous upload's
+      setHomeLocation(homeLocationData ?? null);
       // Save to localStorage for persistence across sessions
       try {
         localStorage.setItem(
@@ -980,6 +993,11 @@ export function BirdMap() {
         }}
         onUploadComplete={handleUploadComplete}
         canClose={fileId !== ''}
+        notice={
+          uploadExpired
+            ? 'Your earlier upload is no longer on the server (it restarts now and then). Please upload your CSV again.'
+            : undefined
+        }
       />
       <div className="topBar">
         <div ref={geocoderContainerRef} className="geocoder-container" />
@@ -1040,11 +1058,7 @@ export function BirdMap() {
           />
         )}
       </div>
-      <div
-        id="map-container"
-        // @ts-expect-error something something ref error
-        ref={mapContainerRef!}
-      />
+      <div id="map-container" ref={mapContainerRef} />
       {showLoading && <BarLoader className="loadingBar" width={200} />}
       {MODE === 'development' && (
         <div className="sidebar">

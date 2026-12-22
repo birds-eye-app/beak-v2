@@ -1,10 +1,9 @@
 import { Feature, GeoJsonProperties, Geometry } from 'geojson';
-// For now, use hardcoded values since process.env is not available in Docusaurus browser environment
-const viteBaseURL = 'http://localhost:8000/';
-
-// cloaca now lives on the patch-town box (Hetzner) — migrated off Render 2026-08.
-const isDevelopment = false; // Set to true for local development
-const apiBaseUrl = isDevelopment ? viteBaseURL : 'https://cloaca.dtmeadows.me/';
+// Hardcoded: process.env is not available in the browser build.
+const isDevelopment = false; // true -> a local cloaca on :8000
+const apiBaseUrl = isDevelopment
+  ? 'http://localhost:8000/'
+  : 'https://cloaca.dtmeadows.me/';
 
 export type Lifer = {
   common_name: string;
@@ -59,7 +58,9 @@ export type PopularHotspot = {
   likely_common_and_uncommon_species_count?: number;
 };
 
-export function lifersToGeoJson(response: LocationByLiferResponse) {
+export function lifersToGeoJson(
+  response: LocationByLiferResponse
+): Feature<Geometry, GeoJsonProperties>[] {
   return Object.values(response).map((l) => {
     return {
       type: 'Feature',
@@ -77,63 +78,19 @@ export function lifersToGeoJson(response: LocationByLiferResponse) {
   });
 }
 
-// for now at least turn the lifers list into the previously used LocationByLifeResponse
-
-export function lifersListToLocation(lifersList: Lifer[]) {
-  const locationByLiferResponse: LocationByLiferResponse = {};
-  lifersList.forEach((lifer) => {
-    const locationId = lifer.location_id;
-    if (locationByLiferResponse[locationId]) {
-      locationByLiferResponse[locationId].lifers.push(lifer);
-    } else {
-      locationByLiferResponse[locationId] = {
-        location: {
-          location_name: lifer.location,
-          latitude: lifer.latitude,
-          longitude: lifer.longitude,
-          location_id: locationId,
-        },
-        lifers: [lifer],
-      };
-    }
-  });
-
-  return locationByLiferResponse;
-}
-export function nearbyObservationsToGeoJson(
-  lifers: LocationByLiferResponse
-): Feature<Geometry, GeoJsonProperties>[] {
-  if (!lifers) return [];
-  return Object.values(lifers).flatMap((entry) => {
-    const feature = {
-      type: 'Feature',
-      geometry: {
-        type: 'Point',
-        coordinates: [entry.location.longitude, entry.location.latitude],
-      },
-      properties: {
-        title: entry.location.location_name,
-        lifers: entry.lifers,
-        liferCount: entry.lifers.length,
-        speciesCodes: entry.lifers.map((lifer) => lifer.species_code).join(','),
-      },
-    };
-
-    return feature as Feature<Geometry, GeoJsonProperties>;
-  });
-}
+export const nearbyObservationsToGeoJson = (
+  lifers: LocationByLiferResponse | undefined
+) => (lifers ? lifersToGeoJson(lifers) : []);
 
 export async function fetchRegionalAndNearbyLifers(
   latitude: number,
   longitude: number,
   fileId: string
 ) {
-  const regionalLifers = await fetchRegionalLifers(latitude, longitude, fileId);
-  const nearbyObservations = await fetchNearbyObservations(
-    latitude,
-    longitude,
-    fileId
-  );
+  const [regionalLifers, nearbyObservations] = await Promise.all([
+    fetchRegionalLifers(latitude, longitude, fileId),
+    fetchNearbyObservations(latitude, longitude, fileId),
+  ]);
 
   if (!regionalLifers || !nearbyObservations) {
     return;
@@ -195,9 +152,35 @@ export function hotspotsToGeoJson(hotspots: PopularHotspot[]) {
   });
 }
 
-// todo: dedupe all of this
+/** GET a JSON endpoint; throws on a network error or a non-2xx status. */
+async function getJson<T>(
+  path: string,
+  params: Record<string, string | number>
+): Promise<T> {
+  const query = new URLSearchParams(
+    Object.entries(params).map(([k, v]) => [k, String(v)])
+  );
+  const response = await fetch(`${apiBaseUrl}${path}?${query}`);
+  if (!response.ok) {
+    throw new Error(`${path}: HTTP ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+/** As getJson, but a failure is logged and becomes `undefined` (the layer just stays empty). */
+async function getJsonOrUndefined<T>(
+  path: string,
+  params: Record<string, string | number>
+): Promise<T | undefined> {
+  try {
+    return await getJson<T>(path, params);
+  } catch (error) {
+    console.error('Fetch error:', error);
+    return undefined;
+  }
+}
+
 export const uploadCsv = async (file: File) => {
-  console.debug('Uploading file:', file);
   const formData = new FormData();
   formData.append('file', file);
 
@@ -205,16 +188,17 @@ export const uploadCsv = async (file: File) => {
     method: 'POST',
     body: formData,
   });
-
-  const data = await response.json();
-  console.debug('Upload response:', data);
-  return data as { key: string; home_location?: HomeLocationInfo };
+  if (!response.ok) {
+    throw new Error(`upload failed: HTTP ${response.status}`);
+  }
+  return (await response.json()) as {
+    key: string;
+    home_location?: HomeLocationInfo;
+  };
 };
 
 export const checkHealthy = async () => {
   try {
-    // sleep 2s
-    // await new Promise((resolve) => setTimeout(resolve, 2000));
     const response = await fetch(`${apiBaseUrl}v1/health`);
     return response.ok;
   } catch (error) {
@@ -223,128 +207,52 @@ export const checkHealthy = async () => {
   }
 };
 
-export const fetchLifers = async (
+/**
+ * The uploaded life list, grouped by location. Throws when the backend no longer has the
+ * upload: it keeps uploads in memory, so a saved fileId stops working after a restart.
+ */
+export const fetchLifers = (
   latitude: number,
   longitude: number,
   fileId: string
-) => {
-  const baseUrl = `${apiBaseUrl}v1/lifers_by_location`;
-
-  const params = new URLSearchParams({
-    latitude: latitude.toString(),
-    longitude: longitude.toString(),
+) =>
+  getJson<LocationByLiferResponse>('v1/lifers_by_location', {
+    latitude,
+    longitude,
     file_id: fileId,
   });
 
-  const url = `${baseUrl}?${params}`;
-
-  try {
-    const response = await fetch(url, {});
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    console.error('Fetch error:', error);
-  }
-};
-
-export const fetchNearbyObservations = async (
+export const fetchNearbyObservations = (
   latitude: number,
   longitude: number,
   fileId: string
-): Promise<LocationByLiferResponse | undefined> => {
-  const baseUrl = `${apiBaseUrl}v1/nearby_observations`;
-
-  // Create a URLSearchParams object to handle query parameters
-  const params = new URLSearchParams({
-    latitude: latitude.toString(),
-    longitude: longitude.toString(),
+) =>
+  getJsonOrUndefined<LocationByLiferResponse>('v1/nearby_observations', {
+    latitude,
+    longitude,
     file_id: fileId,
   });
 
-  // Construct the full URL with query parameters
-  const url = `${baseUrl}?${params}`;
-
-  try {
-    const response = await fetch(url, {});
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = (await response.json()) as LocationByLiferResponse;
-    return data;
-  } catch (error) {
-    console.error('Fetch error:', error);
-  }
-};
-
-export const fetchRegionalLifers = async (
+export const fetchRegionalLifers = (
   latitude: number,
   longitude: number,
   fileId: string
-): Promise<Lifer[] | undefined> => {
-  const baseUrl = `${apiBaseUrl}v1/regional_new_potential_lifers`;
-
-  // Create a URLSearchParams object to handle query parameters
-  const params = new URLSearchParams({
-    latitude: latitude.toString(),
-    longitude: longitude.toString(),
+) =>
+  getJsonOrUndefined<Lifer[]>('v1/regional_new_potential_lifers', {
+    latitude,
+    longitude,
     file_id: fileId,
   });
-
-  // Construct the full URL with query parameters
-  const url = `${baseUrl}?${params}`;
-
-  try {
-    const response = await fetch(url, {});
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    console.error('Fetch error:', error);
-  }
-};
 
 export const fetchPopularHotspots = async (
   latitude: number,
   longitude: number,
   radiusKm: number,
   month: number
-): Promise<PopularHotspot[] | undefined> => {
-  const baseUrl = `${apiBaseUrl}v1/popular_hotspots`;
-
-  const params = new URLSearchParams({
-    latitude: latitude.toString(),
-    longitude: longitude.toString(),
-    radius_km: radiusKm.toString(),
-    month: month.toString(),
-  });
-
-  const url = `${baseUrl}?${params}`;
-
-  try {
-    const response = await fetch(url, {});
-    if (!response.ok) {
-      console.error(`Popular hotspots API error! status: ${response.status}`);
-      return [];
-    }
-
-    const text = await response.text();
-    if (!text || text.trim() === '' || text === 'undefined') {
-      console.warn('Popular hotspots API returned empty or undefined response');
-      return [];
-    }
-
-    const data = JSON.parse(text);
-    return data;
-  } catch (error) {
-    console.error('Popular hotspots fetch error:', error);
-    return [];
-  }
-};
+): Promise<PopularHotspot[]> =>
+  (await getJsonOrUndefined<PopularHotspot[]>('v1/popular_hotspots', {
+    latitude,
+    longitude,
+    radius_km: radiusKm,
+    month,
+  })) ?? [];
