@@ -18,7 +18,9 @@ import {
 } from './lifeList';
 
 const BATCH = 40; // species per request, the backend's limit
-const MAX_BATCHES = 3; // so a first visit to a new country does not ask for 400 species
+// One batch: eBird rate-limits the backend when asked about more species than this at once.
+// Every target still shows its latest sighting; only the "other places" are capped.
+const MAX_BATCHES = 1;
 
 export async function fetchTargets(
   latitude: number,
