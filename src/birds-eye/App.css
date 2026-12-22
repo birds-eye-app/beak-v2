@@ -388,7 +388,11 @@ input[type='radio']:checked::before {
 
 @media only screen and (max-width: 768px) {
   .species-panel {
-    max-height: 40vh;
+    max-height: 55vh;
+  }
+
+  .species-panel.collapsed .species-detail {
+    display: none;
   }
 
   .species-panel .checkbox-scroll-list {
@@ -633,4 +637,93 @@ input[type='radio']:checked::before {
 .species-popup-area,
 .species-popup-support {
   color: #4b5563;
+}
+
+/* Phone layout: a compact top bar (layer select, species search) and a bottom sheet. */
+.mobile-only {
+  display: none;
+}
+
+@media only screen and (max-width: 768px) {
+  .mobile-only {
+    display: block;
+  }
+
+  .desktop-only {
+    display: none;
+  }
+
+  .topBar {
+    padding: 8px;
+    margin: 8px;
+  }
+
+  .topBar .top-bar-more {
+    display: none;
+    margin-top: 8px;
+  }
+
+  .topBar.more-open .top-bar-more {
+    display: block;
+  }
+
+  .layer-row.mobile-only {
+    display: flex;
+    gap: 6px;
+  }
+
+  .layer-row select {
+    flex: 1;
+    min-width: 0;
+    /* 16px keeps iOS from zooming the page when the control is focused */
+    font-size: 16px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: #fff;
+    color: rgb(60, 66, 87);
+  }
+
+  .layer-row button {
+    font-size: 14px;
+    padding: 6px 12px;
+  }
+
+  .topBar .species-picker {
+    margin-top: 8px;
+  }
+
+  .right-species-bar.species-panel {
+    margin: 8px;
+    padding: 8px;
+  }
+
+  button.species-sheet-toggle.mobile-only {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    padding: 4px 0 6px;
+    background: transparent;
+    box-shadow: none;
+    color: #fff;
+    font-family: inherit;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .species-sheet-toggle span:last-child {
+    white-space: nowrap;
+  }
+
+  .species-sheet-toggle strong {
+    font-size: 16px;
+  }
+
+  .species-months button {
+    padding: 7px 2px;
+    font-size: 13px;
+  }
 }

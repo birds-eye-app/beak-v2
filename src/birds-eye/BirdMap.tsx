@@ -13,7 +13,7 @@ import './App.css';
 import { Feature, GeoJsonProperties, Geometry } from 'geojson';
 import { BarLoader } from 'react-spinners';
 import { useDebounce } from 'use-debounce';
-import { SpeciesPanel } from './SpeciesPanel';
+import { SpeciesPanel, SpeciesPicker } from './SpeciesPanel';
 import { SpeciesSelectionList } from './SpeciesSelectionList';
 import {
   addSpeciesLayers,
@@ -953,6 +953,7 @@ export function BirdMap() {
     selectedMonth,
   ]);
 
+  const [showMore, setShowMore] = useState(false);
   const handleClick = useCallback(
     (e: { target: { id: string } }) => {
       const layerId = e.target.id as RootLayerIDs;
@@ -1053,62 +1054,97 @@ export function BirdMap() {
             : undefined
         }
       />
-      <div className="topBar">
-        <div ref={geocoderContainerRef} className="geocoder-container" />
-        <div style={{ marginBottom: '8px' }}>
-          <button
-            onClick={() => setShowUploadModal(true)}
-            title="Upload your eBird data export to map your life list and the species you still need"
+      <div className={`topBar${showMore ? ' more-open' : ''}`}>
+        {/* Phones: one row to pick the layer; search and the buttons fold away under "More". */}
+        <div className="layer-row mobile-only">
+          <select
+            aria-label="Map layer"
+            value={activeLayerId}
+            onChange={(e) => handleClick({ target: { id: e.target.value } })}
           >
-            {fileId ? 'Change CSV' : 'Upload eBird CSV'}
-          </button>
-          {homeLocation && (
-            <button
-              onClick={flyToHomeLocation}
-              title={`Home location: ${homeLocation.location_name} (${homeLocation.checklist_count} checklists) - Your home location is calculated as the hotspot where you've submitted the most checklists`}
-            >
-              🏠 Home
-            </button>
-          )}
-          <button onClick={getCurrentLocation} title="Go to current location">
-            📍 Current Location
+            {LAYER_CHOICES.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setShowMore((v) => !v)}
+          >
+            {showMore ? 'Less' : 'More'}
           </button>
         </div>
-        <LayerToggle
-          id={RootLayerIDs.FindSpecies}
-          label="Find a species"
-          helpText="Where a species is most reliably found: the share of birding outings in each 2 km square that report it, from eBird checklists. No upload needed."
-          checked={activeLayerId === RootLayerIDs.FindSpecies}
-          onClick={handleClick}
-        />
-        <LayerToggle
-          id={RootLayerIDs.HistoricalLifers}
-          label="Historical lifers"
-          helpText="Displays on the map where you saw each of your lifers for the first time. Needs your eBird CSV."
-          checked={activeLayerId === RootLayerIDs.HistoricalLifers}
-          onClick={handleClick}
-        />
-        <LayerToggle
-          id={RootLayerIDs.NewLifers}
-          label="Potential new lifers"
-          helpText="Searches the eBird API to see where you can go to find species not yet on your life list. Needs your eBird CSV."
-          checked={activeLayerId === RootLayerIDs.NewLifers}
-          onClick={handleClick}
-        />
-        <LayerToggle
-          id={RootLayerIDs.PopularHotspots}
-          label="Popular hotspots"
-          helpText="Shows hotspots by the average number of checklists submitted per week."
-          checked={activeLayerId === RootLayerIDs.PopularHotspots}
-          onClick={handleClick}
-        />
-        <LayerToggle
-          id={RootLayerIDs.LikelyCommonSpecies}
-          label="Species diversity"
-          helpText="Shows hotspots by the average number of species seen there each month."
-          checked={activeLayerId === RootLayerIDs.LikelyCommonSpecies}
-          onClick={handleClick}
-        />
+        <div className="top-bar-more">
+          <div ref={geocoderContainerRef} className="geocoder-container" />
+          <div style={{ marginBottom: '8px' }}>
+            <button
+              onClick={() => setShowUploadModal(true)}
+              title="Upload your eBird data export to map your life list and the species you still need"
+            >
+              {fileId ? 'Change CSV' : 'Upload eBird CSV'}
+            </button>
+            {homeLocation && (
+              <button
+                onClick={flyToHomeLocation}
+                title={`Home location: ${homeLocation.location_name} (${homeLocation.checklist_count} checklists) - Your home location is calculated as the hotspot where you've submitted the most checklists`}
+              >
+                🏠 Home
+              </button>
+            )}
+            <button onClick={getCurrentLocation} title="Go to current location">
+              📍 Current Location
+            </button>
+          </div>
+        </div>
+        <div className="desktop-only">
+          <LayerToggle
+            id={RootLayerIDs.FindSpecies}
+            label="Find a species"
+            helpText="Where a species is most reliably found: the share of birding outings in each 2 km square that report it, from eBird checklists. No upload needed."
+            checked={activeLayerId === RootLayerIDs.FindSpecies}
+            onClick={handleClick}
+          />
+          <LayerToggle
+            id={RootLayerIDs.HistoricalLifers}
+            label="Historical lifers"
+            helpText="Displays on the map where you saw each of your lifers for the first time. Needs your eBird CSV."
+            checked={activeLayerId === RootLayerIDs.HistoricalLifers}
+            onClick={handleClick}
+          />
+          <LayerToggle
+            id={RootLayerIDs.NewLifers}
+            label="Potential new lifers"
+            helpText="Searches the eBird API to see where you can go to find species not yet on your life list. Needs your eBird CSV."
+            checked={activeLayerId === RootLayerIDs.NewLifers}
+            onClick={handleClick}
+          />
+          <LayerToggle
+            id={RootLayerIDs.PopularHotspots}
+            label="Popular hotspots"
+            helpText="Shows hotspots by the average number of checklists submitted per week."
+            checked={activeLayerId === RootLayerIDs.PopularHotspots}
+            onClick={handleClick}
+          />
+          <LayerToggle
+            id={RootLayerIDs.LikelyCommonSpecies}
+            label="Species diversity"
+            helpText="Shows hotspots by the average number of species seen there each month."
+            checked={activeLayerId === RootLayerIDs.LikelyCommonSpecies}
+            onClick={handleClick}
+          />
+        </div>
+        {activeLayerId === RootLayerIDs.FindSpecies &&
+          speciesPanelProps.region && (
+            <div className="mobile-only">
+              <SpeciesPicker
+                options={speciesPanelProps.options}
+                selected={speciesPanelProps.selected}
+                onSelect={speciesPanelProps.onSelect}
+              />
+            </div>
+          )}
         {needsUpload && (
           <p className="upload-hint">
             This layer maps your own life list.{' '}
@@ -1159,6 +1195,14 @@ export function BirdMap() {
     </div>
   );
 }
+
+const LAYER_CHOICES: [RootLayerIDs, string][] = [
+  [RootLayerIDs.FindSpecies, 'Find a species'],
+  [RootLayerIDs.HistoricalLifers, 'Historical lifers'],
+  [RootLayerIDs.NewLifers, 'Potential new lifers'],
+  [RootLayerIDs.PopularHotspots, 'Popular hotspots'],
+  [RootLayerIDs.LikelyCommonSpecies, 'Species diversity'],
+];
 
 export type VisibleSpeciesWithLocation = {
   [key: string]: { species: Species; lifers: Lifer[] };

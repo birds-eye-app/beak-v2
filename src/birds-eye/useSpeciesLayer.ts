@@ -46,7 +46,7 @@ function framePadding() {
   if (window.innerWidth < 768) {
     const usable = window.innerHeight - 2 * edge - 80;
     const top = Math.min(height('.topBar'), usable / 2);
-    const bottom = Math.min(window.innerHeight * 0.4, usable - top);
+    const bottom = Math.min(height('.species-panel'), usable - top);
     return { top: top + edge, bottom: bottom + edge, left: edge, right: edge };
   }
   return { top: edge, bottom: edge, left: edge, right: 300 + 2 * edge };
