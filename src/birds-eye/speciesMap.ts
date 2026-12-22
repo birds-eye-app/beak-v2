@@ -59,6 +59,8 @@ export type SpeciesCell = {
   hotspots: number;
   area: string | null; // municipality / county
   rank?: number; // only for squares with strong or some support where it was found
+  squares?: number; // base squares summed into this one (1 unless zoomed out)
+  squares_found?: number; // ... and in how many of them the species was found
 };
 
 export type SpeciesCellsResponse = {
@@ -74,6 +76,7 @@ export type SpeciesCellsResponse = {
   month: number; // 0 = all year
   months: number[];
   cell_deg: number;
+  scale?: number; // base squares on a side per returned square
   totals: {
     checklists: number;
     found: number;
@@ -104,14 +107,31 @@ export const fetchSpeciesCells = (
   region: string,
   species: string,
   month: number,
-  period: Period | 'auto'
+  period: Period | 'auto',
+  scale: MapScale = 1
 ) =>
   getJson<SpeciesCellsResponse>('v1/species_map/cells', {
     region,
     species,
     month,
     period,
+    ...(scale > 1 ? { scale } : {}),
   });
+
+/**
+ * A 2 km square is a pixel or two on a map of a whole state, so from further out the map asks
+ * for the same numbers summed into bigger squares: 5 x 5 (about 10 km) and 25 x 25 (about 50 km).
+ */
+export type MapScale = 1 | 5 | 25;
+export const FINE_ZOOM = 9.5; // from here in, the 2 km squares themselves
+export const MID_ZOOM = 6.5; // below this, the biggest squares
+export function scaleForZoom(zoom: number): MapScale {
+  if (zoom >= FINE_ZOOM) return 1;
+  return zoom >= MID_ZOOM ? 5 : 25;
+}
+/** The zoom at which a square of this scale gives way to the next finer one. */
+export const zoomInTarget = (scale: number) =>
+  scale > 5 ? MID_ZOOM + 0.5 : FINE_ZOOM + 0.5;
 
 /** A stable id for a square, used to link the list, the map and the hover outline. */
 export const cellId = (cell: Pick<SpeciesCell, 'lat' | 'lon'>) =>
@@ -170,11 +190,41 @@ export function supportReason(cell: SpeciesCell): string {
   return `Only ${lists} by ${people} - too few to say how reliable it is.`;
 }
 
+/**
+ * [west, south, east, north] around the squares where the species was found: the ranked ones
+ * when there are any (a single stray record far away should not set the frame), else all of them.
+ */
+export function foundBounds(
+  response: SpeciesCellsResponse
+): [number, number, number, number] | null {
+  const found = response.cells.filter((cell) => cell.found > 0);
+  const ranked = found.filter((cell) => cell.support !== 'thin');
+  const cells = ranked.length ? ranked : found;
+  if (!cells.length) return null;
+  const d = response.cell_deg;
+  return [
+    Math.min(...cells.map((c) => c.lon)),
+    Math.min(...cells.map((c) => c.lat)),
+    Math.max(...cells.map((c) => c.lon)) + d,
+    Math.max(...cells.map((c) => c.lat)) + d,
+  ];
+}
+
 /** Squares as GeoJSON polygons, drawn in rank order with the best on top. */
 export function cellsToGeoJson(
   response: SpeciesCellsResponse
 ): Feature<Geometry, GeoJsonProperties>[] {
   const d = response.cell_deg;
+  // Summed squares answer "whereabouts", and a bird of a few mountain tops is under 1 % of the
+  // outings in any 50 km square: shaded by that share they would all be nearly white. So from
+  // far out the shade is relative to the best square on the map, with a floor that keeps every
+  // square with the bird visibly purple. The 2 km squares keep the plain share of outings.
+  const wide = (response.scale ?? 1) > 1;
+  const best = Math.max(...response.cells.map((c) => c.frequency), 0);
+  const shade = (frequency: number) =>
+    wide && best > 0
+      ? Math.max(0.12, Math.min(1, frequency / best))
+      : frequency;
   return response.cells.map((cell) => {
     const { lat, lon } = cell;
     return {
@@ -195,7 +245,9 @@ export function cellsToGeoJson(
         id: cellId(cell),
         found: cell.found,
         frequency: cell.frequency,
-        support: cell.support,
+        shade: shade(cell.frequency),
+        // a summed square is always well covered; its shade already says how good it is
+        support: wide && cell.found ? 'strong' : cell.support,
         // best squares last = drawn on top where outlines meet
         sort: cell.found ? cell.low : -1,
       },

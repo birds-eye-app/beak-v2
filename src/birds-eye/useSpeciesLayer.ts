@@ -18,6 +18,9 @@ import {
 import {
   buildSpeciesLink,
   cellId,
+  foundBounds,
+  MapScale,
+  scaleForZoom,
   fetchSpeciesCells,
   fetchSpeciesMapMeta,
   fetchSpeciesOptions,
@@ -164,16 +167,72 @@ export function useSpeciesLayer({
     };
   }, [region, selected, month, period]);
 
-  // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
+  // How far out the map is decides how big its squares are.
+  const [scale, setScale] = useState<MapScale>(1);
   useEffect(() => {
-    dataRef.current = data;
+    const map = mapRef.current;
+    if (!mapLoaded || !map) return;
+    const update = () => setScale(scaleForZoom(map.getZoom()));
+    update();
+    map.on('zoomend', update);
+    return () => {
+      map.off('zoomend', update);
+    };
+  }, [mapLoaded, mapRef]);
+
+  // What the map draws: `data` itself when zoomed in, else the same selection in bigger squares.
+  // The list and the totals always come from `data`.
+  const [mapData, setMapData] = useState<SpeciesCellsResponse | null>(null);
+  const widerRef = useRef(
+    new WeakMap<object, Record<number, SpeciesCellsResponse>>()
+  );
+  useEffect(() => {
+    if (!data || scale === 1) {
+      setMapData(data);
+      return;
+    }
+    const cache = widerRef.current.get(data) ?? {};
+    widerRef.current.set(data, cache);
+    if (cache[scale]) {
+      setMapData(cache[scale]);
+      return;
+    }
+    let cancelled = false;
+    fetchSpeciesCells(
+      data.region,
+      data.species.code,
+      data.month,
+      data.period,
+      scale
+    )
+      .then((wider) => {
+        cache[scale] = wider;
+        if (!cancelled) setMapData(wider);
+      })
+      .catch((e) => {
+        // the 2 km squares are still a correct map, only a hard one to read from here
+        console.error('Wider squares failed:', e);
+        if (!cancelled) setMapData(data);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data, scale]);
+
+  // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
+  // Cards are closed when the selection changes, not when only the size of the squares does:
+  // picking a place from the list zooms in, and its card has to survive that.
+  const shownSelectionRef = useRef<SpeciesCellsResponse | null>(null);
+  useEffect(() => {
+    dataRef.current = mapData;
     lookupRef.current = Object.fromEntries(
-      (data?.cells ?? []).map((cell) => [cellId(cell), cell])
+      (mapData?.cells ?? []).map((cell) => [cellId(cell), cell])
     );
     if (!mapLoaded || !mapRef.current) return;
-    controllerRef.current?.clear();
-    setSpeciesData(mapRef.current, data);
-  }, [data, mapLoaded, mapRef, controllerRef]);
+    if (shownSelectionRef.current !== data) controllerRef.current?.clear();
+    shownSelectionRef.current = data;
+    setSpeciesData(mapRef.current, mapData);
+  }, [mapData, data, mapLoaded, mapRef, controllerRef]);
 
   // Frame the region once per map (and again when the region changes) while the layer is shown.
   const framedRef = useRef<Map | undefined>(undefined);
@@ -194,6 +253,27 @@ export function useSpeciesLayer({
       { padding: framePadding(), duration: 0 }
     );
   }, [active, mapLoaded, region, mapRef]);
+
+  // Frame where the species is found, once per species: a coastal bird in a whole state is a few
+  // specks otherwise. Changing the month or the time of day keeps the view the user has.
+  const framedSpeciesRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!active || !mapLoaded || !map || !data) return;
+    const key = `${data.region}/${data.species.code}`;
+    if (framedSpeciesRef.current === key) return;
+    framedSpeciesRef.current = key;
+    const bounds = foundBounds(data);
+    if (!bounds) return;
+    const [west, south, east, north] = bounds;
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north],
+      ],
+      { padding: framePadding(), maxZoom: 11, duration: 600 }
+    );
+  }, [active, mapLoaded, data, mapRef]);
 
   useEffect(() => {
     if (mapLoaded && mapRef.current) {

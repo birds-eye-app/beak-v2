@@ -10,6 +10,7 @@ import {
   cellsToGeoJson,
   formatPercent,
   FREQUENCY_STOPS,
+  zoomInTarget,
   SpeciesCell,
   SpeciesCellsResponse,
   SUPPORT_LABEL,
@@ -30,11 +31,13 @@ const NOT_FOUND: mapboxgl.FilterSpecification = ['==', ['get', 'found'], 0];
 /** What the hover / tap card says about one square. Pure, so it can be tested. */
 export function cellPopupHtml(
   cell: SpeciesCell,
-  response: Pick<SpeciesCellsResponse, 'species' | 'period'>
+  response: Pick<SpeciesCellsResponse, 'species' | 'period'> &
+    Partial<Pick<SpeciesCellsResponse, 'scale' | 'cell_deg'>>
 ): string {
   const outings = `${cell.found.toLocaleString()} of ${cell.checklists.toLocaleString()} ${
     response.period === 'night' ? 'after-dark ' : ''
   }outings`;
+  if ((response.scale ?? 1) > 1) return blockPopupHtml(cell, response, outings);
   const lines = [
     '<div class="species-popup">',
     `<h4>${escapeHtml(cellLabel(cell))}</h4>`,
@@ -65,6 +68,37 @@ export function cellPopupHtml(
     );
   }
   lines.push('</div>');
+  return lines.join('\n');
+}
+
+/** The card for a bigger, summed square: what it adds up, and that there is more underneath. */
+function blockPopupHtml(
+  cell: SpeciesCell,
+  response: Pick<SpeciesCellsResponse, 'species'> &
+    Partial<Pick<SpeciesCellsResponse, 'cell_deg'>>,
+  outings: string
+): string {
+  const km = Math.round(((response.cell_deg ?? 0) * 111) / 10) * 10;
+  const squares = cell.squares ?? 1;
+  const lines = [
+    '<div class="species-popup">',
+    `<h4>Around ${escapeHtml(cellLabel(cell).replace(/^Near /, ''))}</h4>`,
+    `<p class="species-popup-area">An area about ${km} km across</p>`,
+  ];
+  if (cell.found === 0) {
+    lines.push(
+      `<p><strong>Not found</strong> on any of ${cell.checklists.toLocaleString()} outings here.</p>`
+    );
+  } else {
+    lines.push(
+      `<p><strong>${formatPercent(cell.frequency)}</strong> of outings found ${escapeHtml(response.species.name)} (${outings}).</p>`,
+      `<p>Found in ${(cell.squares_found ?? 0).toLocaleString()} of the ${squares.toLocaleString()} places birded here.</p>`
+    );
+  }
+  lines.push(
+    '<p class="species-popup-support">Zoom in for the places.</p>',
+    '</div>'
+  );
   return lines.join('\n');
 }
 
@@ -100,7 +134,7 @@ export function addSpeciesLayers(
         'fill-color': [
           'interpolate',
           ['linear'],
-          ['get', 'frequency'],
+          ['get', 'shade'],
           ...FREQUENCY_STOPS.flat(),
         ],
         'fill-opacity': [
@@ -127,7 +161,16 @@ export function addSpeciesLayers(
       paint: {
         'line-color': '#6b7280',
         'line-width': 1,
-        'line-opacity': 0.55,
+        // fainter from far out, where there are a great many of them
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          6,
+          0.25,
+          10,
+          0.55,
+        ],
         'line-dasharray': [2, 2],
       },
     },
@@ -206,7 +249,19 @@ export function addSpeciesLayers(
     if (!map.getLayer(FILL)) return;
     if (map.getLayoutProperty(FILL, 'visibility') !== 'visible') return;
     const hit = cardFor(e);
-    if (hit) pin(hit.cell, hit.response);
+    if (!hit) return;
+    const scale = hit.response.scale ?? 1;
+    if (scale > 1) {
+      // a summed square is a way in, not a place: go to what it is made of
+      hover.remove();
+      map.flyTo({
+        center: cellCenter(hit.cell, hit.response.cell_deg),
+        zoom: zoomInTarget(scale),
+        essential: true,
+      });
+      return;
+    }
+    pin(hit.cell, hit.response);
   });
 
   const pin = (cell: SpeciesCell, response: SpeciesCellsResponse) => {

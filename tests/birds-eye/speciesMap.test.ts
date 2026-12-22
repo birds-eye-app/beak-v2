@@ -6,7 +6,9 @@ import {
   cellLabel,
   cellsToGeoJson,
   formatPercent,
+  foundBounds,
   parseSpeciesLink,
+  scaleForZoom,
   SpeciesCell,
   SpeciesCellsResponse,
   supportNote,
@@ -118,6 +120,68 @@ describe('cell helpers', () => {
     expect(supportNote(fewOutings)).toBe('few outings');
     expect(supportReason(fewOutings)).toBe('Only 8 outings by 5 observers.');
     expect(supportNote(cell())).toBe('');
+  });
+});
+
+describe('the far-out view', () => {
+  const response = {
+    cell_deg: 0.02,
+    cells: [
+      cell({ lat: 18.0, lon: -67.0 }),
+      cell({ lat: 18.2, lon: -66.5, support: 'some' }),
+      cell({ lat: 40.0, lon: -60.0, support: 'thin' }),
+      cell({ lat: 18.4, lon: -66.0, found: 0 }),
+    ],
+  } as SpeciesCellsResponse;
+
+  it('frames the ranked squares, not a stray thin one or the misses', () => {
+    const [west, south, east, north] = foundBounds(response)!;
+    expect([west, south]).toEqual([-67.0, 18.0]);
+    expect(east).toBeCloseTo(-66.48);
+    expect(north).toBeCloseTo(18.22);
+    expect(
+      foundBounds({ ...response, cells: [cell({ found: 0 })] })
+    ).toBeNull();
+  });
+});
+
+describe('bigger squares from further out', () => {
+  it('picks the size of square from the zoom', () => {
+    expect(scaleForZoom(12)).toBe(1);
+    expect(scaleForZoom(9.5)).toBe(1);
+    expect(scaleForZoom(8)).toBe(5);
+    expect(scaleForZoom(5)).toBe(25);
+  });
+
+  it('shades summed squares relative to the best one, plain squares by their share', () => {
+    const cells = [
+      cell({ frequency: 0.04 }),
+      cell({ lat: 18.5, frequency: 0.001 }),
+    ];
+    const shades = (scale?: number) =>
+      cellsToGeoJson({
+        cell_deg: 0.1,
+        scale,
+        cells,
+      } as SpeciesCellsResponse).map((f) => f.properties?.shade);
+    expect(shades(5)).toEqual([1, 0.12]);
+    expect(shades()).toEqual([0.04, 0.001]);
+  });
+
+  it('describes a summed square as an area, not a place', () => {
+    const html = cellPopupHtml(
+      cell({ checklists: 700, found: 193, squares: 9, squares_found: 2 }),
+      {
+        species: { name: 'Puerto Rican Tody' },
+        period: 'day',
+        scale: 5,
+        cell_deg: 0.1,
+      } as SpeciesCellsResponse
+    );
+    expect(html).toContain('An area about 10 km across');
+    expect(html).toContain('Found in 2 of the 9 places birded here.');
+    expect(html).toContain('Zoom in for the places.');
+    expect(html).not.toContain('eBird hotspot');
   });
 });
 
