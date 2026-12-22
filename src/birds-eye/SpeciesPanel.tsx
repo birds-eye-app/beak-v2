@@ -1,0 +1,379 @@
+import React, { useState } from 'react';
+import Autocomplete from '@mui/material/Autocomplete';
+import TextField from '@mui/material/TextField';
+import {
+  cellId,
+  cellLabel,
+  formatPercent,
+  FREQUENCY_STOPS,
+  Period,
+  SpeciesCell,
+  SpeciesCellsResponse,
+  SpeciesMapRegion,
+  SpeciesOption,
+  SUPPORT_LABEL,
+  SUPPORT_OPACITY,
+} from './speciesMap';
+
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const LIST_LENGTH = 25;
+
+export type SpeciesPanelProps = {
+  /** undefined while loading, null when the backend has no species map (yet) */
+  region: SpeciesMapRegion | null | undefined;
+  options: SpeciesOption[];
+  selected: SpeciesOption | null;
+  onSelect: (species: SpeciesOption | null) => void;
+  month: number;
+  onMonth: (month: number) => void;
+  period: Period | 'auto';
+  onPeriod: (period: Period | 'auto') => void;
+  data: SpeciesCellsResponse | null;
+  loading: boolean;
+  error: string | null;
+  hoveredCellId: string | null;
+  onHoverCell: (cell: SpeciesCell | null) => void;
+  onClickCell: (cell: SpeciesCell) => void;
+};
+
+function monthWindowLabel(months: number[]): string {
+  if (months.length === 12) return 'all year';
+  return `${MONTHS[months[0] - 1]}–${MONTHS[months[months.length - 1] - 1]}`;
+}
+
+/** Twelve bars: how often the species is reported region-wide around each month. */
+function SeasonBars({
+  data,
+  month,
+  onMonth,
+}: {
+  data: SpeciesCellsResponse;
+  month: number;
+  onMonth: (month: number) => void;
+}) {
+  const peak = Math.max(...data.season.map((s) => s.frequency ?? 0), 0.0001);
+  return (
+    <div className="species-season" role="group" aria-label="Season">
+      {data.season.map((s) => {
+        const share = s.frequency ?? 0;
+        const active = month === 0 || data.months.includes(s.month);
+        return (
+          <button
+            key={s.month}
+            type="button"
+            className={`species-season-bar${s.month === month ? ' selected' : ''}`}
+            title={
+              s.frequency === null
+                ? `${s.label}: no outings`
+                : `${s.label}: on ${formatPercent(share)} of outings. Click to map ${s.label}.`
+            }
+            aria-pressed={s.month === month}
+            onClick={() => onMonth(s.month === month ? 0 : s.month)}
+          >
+            <span className="species-season-track">
+              <span
+                className="species-season-fill"
+                style={{
+                  height: `${Math.max(share > 0 ? 6 : 0, (share / peak) * 100)}%`,
+                  opacity: active ? 1 : 0.4,
+                }}
+              />
+            </span>
+            <span className="species-season-label">{s.label[0]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Legend() {
+  const gradient = `linear-gradient(to right, ${FREQUENCY_STOPS.map(
+    ([stop, color]) => `${color} ${stop * 100}%`
+  ).join(', ')})`;
+  const swatch = FREQUENCY_STOPS[3][1];
+  return (
+    <div className="species-legend">
+      <div className="species-legend-title">Share of outings that find it</div>
+      <div className="species-legend-ramp" style={{ background: gradient }} />
+      <div className="species-legend-scale">
+        <span>0%</span>
+        <span>50%</span>
+        <span>100%</span>
+      </div>
+      <div className="species-legend-keys">
+        {(['strong', 'some', 'thin'] as const).map((s) => (
+          <span key={s} className="species-legend-key">
+            <span className="species-legend-chip">
+              <span
+                style={{ background: swatch, opacity: SUPPORT_OPACITY[s] }}
+              />
+            </span>
+            {SUPPORT_LABEL[s]}
+          </span>
+        ))}
+        <span className="species-legend-key">
+          <span className="species-legend-chip absent" />
+          Well surveyed, never found
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function HowToRead({ region }: { region: SpeciesMapRegion }) {
+  return (
+    <details className="species-how">
+      <summary>How to read this map</summary>
+      <p>
+        Each square is about 2 km across. Its color is the share of birding
+        outings there that reported the species, so a dark square is a place
+        where most visits find it, not a place with lots of records.
+      </p>
+      <p>
+        Only complete eBird checklists of {region.min_minutes} minutes to{' '}
+        {region.max_minutes / 60} hours covering at most {region.max_km} km
+        count, {region.first_year}–{region.last_year}:{' '}
+        {region.checklists.toLocaleString()} outings by{' '}
+        {region.observers.toLocaleString()} observers. Expect to do worse on a
+        shorter visit and better on a longer one.
+      </p>
+      <p>
+        Faint squares rest on few outings or mostly on one person. Blank areas
+        were not surveyed, which says nothing about the bird. Places are ranked
+        by the cautious end of the estimate, so 6 for 6 does not beat 480 of
+        600.
+      </p>
+      <p>
+        Owls and nightjars are mapped from outings that started after 6 pm. A
+        month shows the three months around it. Sensitive species whose
+        locations eBird withholds (in Puerto Rico, the Puerto Rican Amazon)
+        cannot be mapped, and data ends with the {region.release.slice(3)}{' '}
+        release.
+      </p>
+      <p className="species-citation">
+        Data: eBird Basic Dataset, Cornell Lab of Ornithology.
+      </p>
+    </details>
+  );
+}
+
+export function SpeciesPanel(props: SpeciesPanelProps) {
+  const { region, options, selected, data, month, period } = props;
+  const [copied, setCopied] = useState(false);
+
+  if (region === undefined) {
+    return (
+      <div className="right-species-bar species-panel">Loading species…</div>
+    );
+  }
+  if (region === null) {
+    return (
+      <div className="right-species-bar species-panel">
+        <h3>Find a species</h3>
+        <p>
+          {props.error ??
+            'The species map is not available right now. Please try again in a little while.'}
+        </p>
+      </div>
+    );
+  }
+
+  const ranked = data ? data.cells.filter((c) => c.rank !== undefined) : [];
+  const unranked = data
+    ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
+    : 0;
+  const shownPeriod = data?.period ?? selected?.period ?? 'day';
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('Copy this link:', window.location.href);
+    }
+  };
+
+  return (
+    <div className="right-species-bar species-panel">
+      <h3>Find a species in {region.name}</h3>
+      <Autocomplete
+        className="species-picker"
+        size="small"
+        options={options}
+        value={selected}
+        onChange={(_, value) => props.onSelect(value)}
+        getOptionLabel={(o) => o.name}
+        isOptionEqualToValue={(a, b) => a.code === b.code}
+        filterOptions={(all, state) => {
+          const q = state.inputValue.trim().toLowerCase();
+          if (!q) return all;
+          return all.filter(
+            (o) =>
+              o.name.toLowerCase().includes(q) ||
+              o.scientific_name.toLowerCase().includes(q)
+          );
+        }}
+        renderOption={(optionProps, o) => (
+          <li {...optionProps} key={o.code}>
+            <span className="species-option">
+              <span>{o.name}</span>
+              <span className="species-option-share">
+                {formatPercent(o.frequency)}
+                {o.period === 'night' ? ' 🌙' : ''}
+              </span>
+            </span>
+          </li>
+        )}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            placeholder={`Search ${options.length} species`}
+            aria-label="Species"
+          />
+        )}
+        slotProps={{ popper: { style: { zIndex: 10001 } } }}
+        noOptionsText="No match. Sensitive species such as the Puerto Rican Amazon are withheld by eBird."
+      />
+
+      {!selected && (
+        <p className="species-hint">
+          Pick a species to see where birders actually find it: the share of
+          outings that report it, square by square, not the number of records.
+        </p>
+      )}
+
+      {selected && (
+        <>
+          <div className="species-months" role="group" aria-label="Month">
+            <button
+              type="button"
+              className={month === 0 ? 'selected' : ''}
+              aria-pressed={month === 0}
+              onClick={() => props.onMonth(0)}
+            >
+              All year
+            </button>
+            {MONTHS.map((label, i) => (
+              <button
+                key={label}
+                type="button"
+                className={month === i + 1 ? 'selected' : ''}
+                aria-pressed={month === i + 1}
+                title={`${label} (with the month either side)`}
+                onClick={() => props.onMonth(i + 1)}
+              >
+                {label[0]}
+              </button>
+            ))}
+          </div>
+
+          {selected.periods.length > 1 && (
+            <div className="species-months" role="group" aria-label="Time">
+              {(['day', 'night'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={shownPeriod === p ? 'selected' : ''}
+                  aria-pressed={shownPeriod === p}
+                  onClick={() =>
+                    props.onPeriod(p === selected.period ? 'auto' : p)
+                  }
+                >
+                  {p === 'day' ? '☀️ Daytime outings' : '🌙 After 6 pm'}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {props.error && <p className="species-error">{props.error}</p>}
+          {props.loading && !data && <p>Loading…</p>}
+
+          {data && (
+            <div style={{ opacity: props.loading ? 0.5 : 1 }}>
+              <p className="species-summary">
+                <strong>{formatPercent(data.totals.frequency)}</strong> of{' '}
+                {data.period === 'night' ? 'after-dark ' : ''}outings in{' '}
+                {region.name} report it ({monthWindowLabel(data.months)}
+                ).
+                {data.period === 'night' && period === 'auto' && (
+                  <>
+                    {' '}
+                    Mapped from outings after 6 pm, when it is actually found.
+                  </>
+                )}
+              </p>
+              <SeasonBars data={data} month={month} onMonth={props.onMonth} />
+
+              {ranked.length === 0 ? (
+                <p className="species-hint">
+                  {data.totals.cells_found === 0
+                    ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month.`
+                    : 'It was found in a few places, but none with enough outings to rank. The faint squares show where.'}
+                </p>
+              ) : (
+                <>
+                  <h4>
+                    Most reliable places
+                    {ranked.length > LIST_LENGTH
+                      ? ` (top ${LIST_LENGTH} of ${ranked.length})`
+                      : ` (${ranked.length})`}
+                  </h4>
+                  <ol className="species-list checkbox-scroll-list">
+                    {ranked.slice(0, LIST_LENGTH).map((cell) => (
+                      <li
+                        key={cellId(cell)}
+                        className={
+                          props.hoveredCellId === cellId(cell) ? 'hovered' : ''
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => props.onClickCell(cell)}
+                          onMouseEnter={() => props.onHoverCell(cell)}
+                          onMouseLeave={() => props.onHoverCell(null)}
+                          onFocus={() => props.onHoverCell(cell)}
+                          onBlur={() => props.onHoverCell(null)}
+                        >
+                          <span className="species-list-rank">{cell.rank}</span>
+                          <span className="species-list-body">
+                            <span className="species-list-name">
+                              {cellLabel(cell)}
+                            </span>
+                            <span className="species-list-detail">
+                              {cell.name && cell.area ? `${cell.area} · ` : ''}
+                              {formatPercent(cell.frequency)} of outings (
+                              {cell.found.toLocaleString()} of{' '}
+                              {cell.checklists.toLocaleString()})
+                              {cell.support === 'some'
+                                ? ' · lightly surveyed'
+                                : ''}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                  {unranked > 0 && (
+                    <p className="species-footnote">
+                      Also found in {unranked} more square
+                      {unranked === 1 ? '' : 's'} with too little data to rank
+                      (faint on the map).
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <Legend />
+          <button type="button" className="species-share" onClick={copyLink}>
+            {copied ? 'Link copied' : '🔗 Copy link to this map'}
+          </button>
+        </>
+      )}
+      <HowToRead region={region} />
+    </div>
+  );
+}
