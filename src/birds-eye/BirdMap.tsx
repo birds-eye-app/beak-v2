@@ -54,6 +54,7 @@ import {
   SCOPE_LABELS,
 } from './lifeList';
 import { fetchTargets } from './targets';
+import { buildViewLink, parseViewLink } from './viewLink';
 
 const MODE: 'development' | 'production' = 'production'; // 'development' or 'production' - hardcoded for Docusaurus
 
@@ -391,17 +392,25 @@ export function BirdMap() {
       stale = true;
     };
   }, [lifeData]);
-  const [listKind, setListKind] = useState<ListKind>('life');
-  const [listScope, setListScope] = useState<ListScope>('world');
+  // a link can open on a particular view: layer, map position and that layer's settings
+  const viewLink = useMemo(() => parseViewLink(window.location.search), []);
+  // whether the link's position has been used for the first map
+  const linkPositionUsed = useRef(false);
+  const [listKind, setListKind] = useState<ListKind>(viewLink.list);
+  const [listScope, setListScope] = useState<ListScope>(viewLink.scope);
   // the targets around the map, as fetched; the list beside the map is the part in view
   const [targets, setTargets] = useState<LocationByLiferResponse>({});
   // No export is needed to use the map. A shared species link opens on that species; a
   // returning birder opens on their life list; everyone else starts on "Find a species".
-  const [activeLayerId, setActiveLayerId] = useState(() =>
-    parseSpeciesLink(window.location.search).species || !hasSavedExport()
-      ? RootLayerIDs.FindSpecies
-      : RootLayerIDs.HistoricalLifers
-  );
+  const [activeLayerId, setActiveLayerId] = useState(() => {
+    if (parseSpeciesLink(window.location.search).species) {
+      return RootLayerIDs.FindSpecies;
+    }
+    if (viewLink.view) return viewLink.view;
+    return hasSavedExport()
+      ? RootLayerIDs.HistoricalLifers
+      : RootLayerIDs.FindSpecies;
+  });
   const [showLoading, setShowLoading] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
@@ -409,7 +418,9 @@ export function BirdMap() {
   // debouncing this since it seems to flicker a lot due to rendering?
   const [debouncedVisibleSpecies] = useDebounce(visibleSpecies, 50);
   const homeLocation = lifeData?.home ?? null;
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [selectedMonth, setSelectedMonth] = useState(
+    viewLink.month || new Date().getMonth() + 1
+  );
   const [visibleHotspots, setVisibleHotspots] = useState<PopularHotspot[]>([]);
   const [debouncedVisibleHotspots] = useDebounce(visibleHotspots, 50);
   const [hoveredHotspotId, setHoveredHotspotId] = useState<string | null>(null);
@@ -446,19 +457,30 @@ export function BirdMap() {
         `Using home location: ${homeLocation.location_name} (${homeLocation.checklist_count} checklists)`
       );
     }
-    const initialCenter = homeLocation
-      ? { lng: homeLocation.longitude, lat: homeLocation.latitude }
-      : INITIAL_CENTER;
+    // Opened from a link to a place: start there, and stay where the map is if it has to be
+    // rebuilt (adding an export), instead of jumping to the export's home location.
+    const linked = !viewLink.at
+      ? undefined
+      : linkPositionUsed.current
+        ? { lat: center.lat, lng: center.lng, zoom }
+        : viewLink.at;
+    linkPositionUsed.current = true;
+    const initialCenter = linked
+      ? { lng: linked.lng, lat: linked.lat }
+      : homeLocation
+        ? { lng: homeLocation.longitude, lat: homeLocation.latitude }
+        : INITIAL_CENTER;
+    const initialZoom = linked?.zoom ?? INITIAL_ZOOM;
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current!,
       center: initialCenter,
-      zoom: INITIAL_ZOOM,
+      zoom: initialZoom,
     });
     mapRef.current = map;
     // a rebuilt map (a new export changes the home location) must not keep the old position
     setCenter(initialCenter);
-    setZoom(INITIAL_ZOOM);
+    setZoom(initialZoom);
     // set by the cleanup below: fetches that resolve after the map is gone must not touch it
     let removed = false;
 
@@ -945,6 +967,48 @@ export function BirdMap() {
     mapLoaded,
     activeLayerId,
     selectedMonth,
+  ]);
+
+  // Keep the address bar a link to what is on screen. ("Find a species" writes its own.)
+  useEffect(() => {
+    if (!mapLoaded) return;
+    if (activeLayerId === RootLayerIDs.FindSpecies) {
+      // drop the previous layer's link; the species layer adds its own once a species is chosen
+      if (parseViewLink(window.location.search).view) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.hash}`
+        );
+      }
+      return;
+    }
+    const search = buildViewLink({
+      view: activeLayerId,
+      list: listKind,
+      scope: listScope,
+      month: selectedMonth,
+      at: {
+        lat: debouncedCenter.lat,
+        lng: debouncedCenter.lng,
+        zoom: debouncedZoom,
+      },
+    });
+    if (search !== window.location.search) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${search}${window.location.hash}`
+      );
+    }
+  }, [
+    mapLoaded,
+    activeLayerId,
+    listKind,
+    listScope,
+    selectedMonth,
+    debouncedCenter,
+    debouncedZoom,
   ]);
 
   const [showMore, setShowMore] = useState(false);

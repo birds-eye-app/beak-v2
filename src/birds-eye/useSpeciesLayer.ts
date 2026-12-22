@@ -327,14 +327,13 @@ export function useSpeciesLayer({
   // Keep the address bar a shareable link to what is on screen.
   useEffect(() => {
     if (region === undefined) return; // not loaded yet: leave an incoming link alone
-    const search = active
-      ? buildSpeciesLink({
-          region: region?.code ?? null,
-          species: selected?.code ?? null,
-          month,
-          period,
-        })
-      : '';
+    if (!active) return; // another layer is showing: its link is not ours to overwrite
+    const search = buildSpeciesLink({
+      region: region?.code ?? null,
+      species: selected?.code ?? null,
+      month,
+      period,
+    });
     if (search !== window.location.search) {
       window.history.replaceState(
         null,
