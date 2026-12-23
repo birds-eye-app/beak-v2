@@ -764,7 +764,22 @@ select.species-region {
   color: rgb(60, 66, 87);
 }
 
+/* where the map is centred: "Kings · New York · United States" */
+.species-place {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media only screen and (max-width: 768px) {
+  .topBar .species-place {
+    margin: 4px 0 0;
+  }
+
   .topBar select.species-region {
     margin: 8px 0 0;
   }

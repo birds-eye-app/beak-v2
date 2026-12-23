@@ -1,3 +1,4 @@
+// cspell:ignore moveend
 // State for the "Find a species" layer: which region / species / month is chosen, the data for
 // it, and keeping the map, the side panel and the address bar in step with each other.
 import { Map } from 'mapbox-gl';
@@ -26,6 +27,7 @@ import {
   fetchSpeciesHotspots,
   fetchSpeciesMapMeta,
   fetchSpeciesOptions,
+  fetchSpeciesPlace,
   parseSpeciesLink,
   Period,
   SpeciesCell,
@@ -33,9 +35,11 @@ import {
   SpeciesHotspot,
   SpeciesMapRegion,
   SpeciesOption,
+  SpeciesPlace,
 } from './speciesMap';
 
 const DEFAULT_REGION = 'PR';
+const COUNTY_ZOOM = 8; // the place line names the county from here in
 const RETRY_DELAYS_MS = [2000, 4000, 8000, 16000];
 const UNAVAILABLE =
   'The species map is not available right now. Please try again in a little while.';
@@ -344,16 +348,21 @@ export function useSpeciesLayer({
   }, [active, region, selected, month, period]);
 
   // Another region: its own species list. The chosen species carries over when it occurs there.
+  // `frame` is false when the region changed because the user moved the map into it: the map is
+  // already where they want it, so nothing may move it.
   const changeRegion = useCallback(
-    async (code: string) => {
+    async (code: string, frame = true) => {
       const next = regions.find((r) => r.code === code);
       if (!next || next.code === region?.code) return;
       try {
         const species = await fetchSpeciesOptions(next.code);
+        const kept = species.find((s) => s.code === selected?.code) ?? null;
+        if (!frame) {
+          framedRegionRef.current = next.code;
+          if (kept) framedSpeciesRef.current = `${next.code}/${kept.code}`;
+        }
         setOptions(species);
-        setSelected(
-          (current) => species.find((s) => s.code === current?.code) ?? null
-        );
+        setSelected(kept);
         setPeriod('auto');
         setRegion(next);
       } catch (e) {
@@ -361,13 +370,63 @@ export function useSpeciesLayer({
         setError('Could not load that region. Please try again.');
       }
     },
-    [regions, region]
+    [regions, region, selected]
   );
+
+  // The region follows the map. Where the map is centred is looked up after every move, for the
+  // "Kings · New York · United States" line; when the USER moved it into another mapped region,
+  // that region takes over. Moves the page makes itself (framing a region or a species) never
+  // switch region: the centre of a frame can lie outside an oddly shaped region.
+  const [place, setPlace] = useState<SpeciesPlace | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!active || !mapLoaded || !map || !region) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let latest = 0;
+    let byUser = false;
+    const look = () => {
+      const follow = byUser;
+      byUser = false;
+      const id = ++latest;
+      // wrapped: a map dragged round the world reports longitudes past 180
+      const centre = map.getCenter().wrap();
+      fetchSpeciesPlace(centre.lat, centre.lng)
+        .then((found) => {
+          if (cancelled || id !== latest) return;
+          // from far out the county under the exact centre is noise: name the region only
+          setPlace(
+            map.getZoom() < COUNTY_ZOOM ? { ...found, area: null } : found
+          );
+          if (follow && found.region && found.region !== region.code) {
+            changeRegion(found.region, false);
+          }
+        })
+        .catch((e) => {
+          // an older backend, or offline: the map works as before, without the line
+          console.warn('No place lookup:', e);
+          if (!cancelled && id === latest) setPlace(null);
+        });
+    };
+    const onMove = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) byUser = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(look, 350);
+    };
+    look();
+    map.on('moveend', onMove);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      map.off('moveend', onMove);
+    };
+  }, [active, mapLoaded, region, mapRef, changeRegion]);
 
   const panelProps: SpeciesPanelProps = {
     region,
     regions,
-    onRegion: changeRegion,
+    place,
+    onRegion: (code) => changeRegion(code),
     onRetry: () => {
       setError(null);
       setRegion(undefined); // back to loading: the fetch effect runs again

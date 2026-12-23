@@ -9,10 +9,12 @@ import {
   formatPercent,
   FREQUENCY_STOPS,
   Period,
+  placeTrail,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesMapRegion,
   SpeciesOption,
+  SpeciesPlace,
   SUPPORT_LABEL,
   SUPPORT_OPACITY,
   supportNote,
@@ -25,6 +27,8 @@ export type SpeciesPanelProps = {
   /** undefined while loading, null when the backend has no species map (yet) */
   region: SpeciesMapRegion | null | undefined;
   regions: SpeciesMapRegion[];
+  /** where the map is centred; null until known */
+  place: SpeciesPlace | null;
   onRegion: (code: string) => void;
   onRetry: () => void;
   options: SpeciesOption[];
@@ -174,10 +178,17 @@ export function SpeciesPicker({
   onSelect,
   region,
   regions,
+  place,
   onRegion,
 }: Pick<
   SpeciesPanelProps,
-  'options' | 'selected' | 'onSelect' | 'region' | 'regions' | 'onRegion'
+  | 'options'
+  | 'selected'
+  | 'onSelect'
+  | 'region'
+  | 'regions'
+  | 'place'
+  | 'onRegion'
 >) {
   // only the species that are special to this region: endemics and small-range birds
   const [specialOnly, setSpecialOnly] = useState(false);
@@ -199,6 +210,13 @@ export function SpeciesPicker({
             </option>
           ))}
         </select>
+      )}
+      {region && place && (
+        <p className="species-place" aria-live="polite">
+          {place.region
+            ? placeTrail(place)
+            : `No data here yet · showing ${region.name}`}
+        </p>
       )}
       <Autocomplete
         className="species-picker"
@@ -323,6 +341,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           onSelect={props.onSelect}
           region={region}
           regions={props.regions}
+          place={props.place}
           onRegion={props.onRegion}
         />
       </div>
@@ -345,8 +364,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             <span>
               {data ? (
                 <>
-                  <strong>{formatPercent(data.totals.frequency)}</strong> of
-                  outings
+                  <strong>{formatPercent(data.totals.frequency)}</strong> in{' '}
+                  {region.name}
                   {ranked.length > 0
                     ? ` · ${ranked.length} place${ranked.length === 1 ? '' : 's'}`
                     : ''}
