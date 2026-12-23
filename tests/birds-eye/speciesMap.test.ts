@@ -13,6 +13,7 @@ import {
   foundBounds,
   parseSpeciesLink,
   placeName,
+  placeReachKm,
   placeTrail,
   scaleForZoom,
   SpeciesCell,
@@ -382,5 +383,14 @@ describe('placeTrail', () => {
     expect(placeTrail({ region: 'MX', name: 'Mexico', area: null })).toBe(
       'Mexico'
     );
+  });
+});
+
+describe('placeReachKm', () => {
+  it('looks further for data the further out the map is', () => {
+    expect(placeReachKm(12, 40)).toBe(0); // streets: the backend's own short reach
+    expect(placeReachKm(8, 40)).toBe(33);
+    expect(placeReachKm(6, 25)).toBe(160);
+    expect(placeReachKm(3, 25)).toBe(160); // never further than that
   });
 });

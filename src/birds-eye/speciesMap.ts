@@ -252,11 +252,29 @@ export type SpeciesPlace = {
 };
 
 // asked per 0.01 degree (about 1 km): finer would only defeat the caches on the way
-export const fetchSpeciesPlace = (latitude: number, longitude: number) =>
+export const fetchSpeciesPlace = (
+  latitude: number,
+  longitude: number,
+  reachKm = 0
+) =>
   getJson<SpeciesPlace>('v1/species_map/locate', {
     latitude: latitude.toFixed(2),
     longitude: longitude.toFixed(2),
+    reach_km: reachKm,
   });
+
+/**
+ * How far from the map's centre still counts as "here": about 80 px of map at this zoom, in
+ * the steps the backend keeps answers for. Zoomed in it is the backend's own default (0); a map
+ * showing a whole country may look 160 km away, or thinly birded country reads as unmapped.
+ */
+export function placeReachKm(zoom: number, latitude: number): number {
+  const kmPerPixel =
+    (40075 * Math.cos((latitude * Math.PI) / 180)) / (512 * 2 ** zoom);
+  const km = 80 * kmPerPixel;
+  if (km <= 11) return 0;
+  return km <= 33 ? 33 : km <= 88 ? 88 : 160;
+}
 
 /** "Kings · New York · United States": smallest place first, the way eBird names regions. */
 export function placeTrail(place: SpeciesPlace): string {

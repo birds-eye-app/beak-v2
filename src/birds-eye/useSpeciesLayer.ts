@@ -30,6 +30,7 @@ import {
   fetchSpeciesPlace,
   parseSpeciesLink,
   Period,
+  placeReachKm,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesHotspot,
@@ -391,7 +392,11 @@ export function useSpeciesLayer({
       const id = ++latest;
       // wrapped: a map dragged round the world reports longitudes past 180
       const centre = map.getCenter().wrap();
-      fetchSpeciesPlace(centre.lat, centre.lng)
+      fetchSpeciesPlace(
+        centre.lat,
+        centre.lng,
+        placeReachKm(map.getZoom(), centre.lat)
+      )
         .then((found) => {
           if (cancelled || id !== latest) return;
           // from far out the county under the exact centre is noise: name the region only
