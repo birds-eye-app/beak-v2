@@ -13,6 +13,7 @@ import {
   foundBounds,
   parseSpeciesLink,
   placeName,
+  placeTrail,
   scaleForZoom,
   SpeciesCell,
   SpeciesCellsResponse,
@@ -367,5 +368,19 @@ describe('cellPopupHtml', () => {
     expect(html).not.toContain('<img');
     expect(html).toContain('&lt;img');
     expect(html).toContain('A &amp; B');
+  });
+});
+
+describe('placeTrail', () => {
+  it('names the smallest place first and adds the country of a state', () => {
+    expect(
+      placeTrail({ region: 'US-NY', name: 'New York', area: 'Kings' })
+    ).toBe('Kings · New York · United States');
+    expect(
+      placeTrail({ region: 'PR', name: 'Puerto Rico', area: 'San Juan' })
+    ).toBe('San Juan · Puerto Rico');
+    expect(placeTrail({ region: 'MX', name: 'Mexico', area: null })).toBe(
+      'Mexico'
+    );
   });
 });

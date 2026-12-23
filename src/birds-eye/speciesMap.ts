@@ -243,6 +243,38 @@ export const fetchSpeciesHotspots = (
     period,
   });
 
+/** Where a point is: the mapped region it falls in (none where nothing is mapped). */
+export type SpeciesPlace = {
+  region: string | null;
+  name: string | null;
+  /** the county (or its local equivalent) there */
+  area: string | null;
+};
+
+// asked per 0.01 degree (about 1 km): finer would only defeat the caches on the way
+export const fetchSpeciesPlace = (latitude: number, longitude: number) =>
+  getJson<SpeciesPlace>('v1/species_map/locate', {
+    latitude: latitude.toFixed(2),
+    longitude: longitude.toFixed(2),
+  });
+
+/** "Kings · New York · United States": smallest place first, the way eBird names regions. */
+export function placeTrail(place: SpeciesPlace): string {
+  const parts = [place.area, place.name];
+  // a state or province: name its country too ("US-NY" -> United States)
+  if (place.region?.includes('-')) {
+    const country = place.region.split('-')[0];
+    try {
+      parts.push(
+        new Intl.DisplayNames(['en'], { type: 'region' }).of(country) ?? country
+      );
+    } catch {
+      parts.push(country);
+    }
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+
 /** Hotspots as points; the label is the name with the share of outings under it. */
 export function hotspotsToGeoJson(
   hotspots: SpeciesHotspot[]
