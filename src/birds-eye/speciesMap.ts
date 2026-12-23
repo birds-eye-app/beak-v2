@@ -369,13 +369,31 @@ export function supportReason(cell: SpeciesCell): string {
   return `Only ${lists} by ${people} - too few to say how reliable it is.`;
 }
 
+/** west, south, east, north */
+export type Bounds = [number, number, number, number];
+
+/** The squares with their middle inside `view`; all of them when there is no view. */
+export function cellsInView(
+  response: SpeciesCellsResponse,
+  view: Bounds | null
+): SpeciesCell[] {
+  if (!view) return response.cells;
+  const [west, south, east, north] = view;
+  return response.cells.filter((cell) => {
+    const [lon, lat] = cellCenter(cell, response.cell_deg);
+    // the map can be scrolled past the date line, where its longitudes pass 180
+    const inside = [lon, lon + 360, lon - 360].some(
+      (x) => x >= west && x <= east
+    );
+    return inside && lat >= south && lat <= north;
+  });
+}
+
 /**
  * [west, south, east, north] around the squares where the species was found: the ranked ones
  * when there are any (a single stray record far away should not set the frame), else all of them.
  */
-export function foundBounds(
-  response: SpeciesCellsResponse
-): [number, number, number, number] | null {
+export function foundBounds(response: SpeciesCellsResponse): Bounds | null {
   const found = response.cells.filter((cell) => cell.found > 0);
   const ranked = found.filter((cell) => cell.support !== 'thin');
   const cells = ranked.length ? ranked : found;

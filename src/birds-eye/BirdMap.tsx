@@ -20,6 +20,12 @@ import {
   speciesLayerIds,
 } from './speciesLayer';
 import { parseSpeciesLink } from './speciesMap';
+import {
+  createPlaceSearch,
+  FoundPlace,
+  goToPlace,
+  TO_PLACE,
+} from './placeSearch';
 import { useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
@@ -412,6 +418,7 @@ export function BirdMap() {
       : RootLayerIDs.FindSpecies;
   });
   const [showLoading, setShowLoading] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
   const [visibleSpecies, setVisibleSpecies] = useState<Lifer[]>([]);
@@ -433,6 +440,7 @@ export function BirdMap() {
     controllerRef: speciesControllerRef,
     mapLoaded,
     active: activeLayerId === RootLayerIDs.FindSpecies,
+    startsPlaced: Boolean(homeLocation || viewLink.at),
   });
   const needsUpload =
     lifeData === null &&
@@ -490,19 +498,21 @@ export function BirdMap() {
       mapboxgl: mapboxgl,
       placeholder: 'Search for a location',
       marker: false,
+      // our own search in place of the built-in one, which misses parks and many cities
+      localGeocoderOnly: true,
+      localGeocoder: () => [], // the control insists on one in this mode
+      externalGeocoder: createPlaceSearch(mapboxToken, () =>
+        map.getCenter().wrap()
+      ),
     });
     if (geocoderContainerRef.current) {
       geocoderContainerRef.current.innerHTML = ''; // Clear any existing content
       geocoder.addTo(geocoderContainerRef.current);
     }
     // Manually handle result since geocoder is in custom container
-    geocoder.on('result', (e: { result: { center: [number, number] } }) => {
-      map.flyTo({
-        center: e.result.center,
-        zoom: 12,
-        speed: 2.5,
-        essential: true,
-      });
+    geocoder.on('result', (e: { result: FoundPlace }) => {
+      goToPlace(map, e.result);
+      setShowMore(false); // phones: the search box folds away again, off the map
     });
 
     map.on('load', () => {
@@ -1011,7 +1021,6 @@ export function BirdMap() {
     debouncedZoom,
   ]);
 
-  const [showMore, setShowMore] = useState(false);
   const handleClick = useCallback(
     (e: { target: { id: string } }) => {
       const layerId = e.target.id as RootLayerIDs;
@@ -1033,11 +1042,10 @@ export function BirdMap() {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
-          mapRef.current!.flyTo({
-            center: [longitude, latitude],
-            zoom: 12,
-            essential: true,
-          });
+          mapRef.current!.flyTo(
+            { center: [longitude, latitude], zoom: 12, essential: true },
+            TO_PLACE
+          );
         },
         (error) => {
           console.error('Error getting current location:', error);
@@ -1055,11 +1063,14 @@ export function BirdMap() {
 
   const flyToHomeLocation = useCallback(() => {
     if (homeLocation && mapRef.current) {
-      mapRef.current.flyTo({
-        center: [homeLocation.longitude, homeLocation.latitude],
-        zoom: 12,
-        essential: true,
-      });
+      mapRef.current.flyTo(
+        {
+          center: [homeLocation.longitude, homeLocation.latitude],
+          zoom: 12,
+          essential: true,
+        },
+        TO_PLACE
+      );
     }
   }, [homeLocation]);
 
