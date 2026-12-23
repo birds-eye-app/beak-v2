@@ -1,4 +1,4 @@
-// cspell:ignore moveend
+// cspell:ignore moveend unproject
 // State for the "Find a species" layer: which region / species / month is chosen, the data for
 // it, and keeping the map, the side panel and the address bar in step with each other.
 import { Map } from 'mapbox-gl';
@@ -18,8 +18,10 @@ import {
   SpeciesLayerController,
 } from './speciesLayer';
 import {
+  Bounds,
   buildSpeciesLink,
   cellId,
+  cellsInView,
   foundBounds,
   MapScale,
   scaleForZoom,
@@ -64,16 +66,28 @@ function framePadding() {
   return { top: edge, bottom: edge, left: edge, right: 300 + 2 * edge };
 }
 
+/** What the map shows, without the strips the controls cover. */
+function clearBounds(map: Map): Bounds {
+  const { clientWidth: width, clientHeight: height } = map.getContainer();
+  const pad = framePadding();
+  const nw = map.unproject([pad.left, pad.top]);
+  const se = map.unproject([width - pad.right, height - pad.bottom]);
+  return [nw.lng, se.lat, se.lng, nw.lat];
+}
+
 export function useSpeciesLayer({
   mapRef,
   controllerRef,
   mapLoaded,
   active,
+  startsPlaced,
 }: {
   mapRef: MutableRefObject<Map | undefined>;
   controllerRef: MutableRefObject<SpeciesLayerController | undefined>;
   mapLoaded: boolean;
   active: boolean;
+  /** the map opens somewhere that means something to the user (home, a linked position) */
+  startsPlaced: boolean;
 }) {
   // what the address bar asked for when the page opened (a shared link)
   const link = useMemo(() => parseSpeciesLink(window.location.search), []);
@@ -242,16 +256,52 @@ export function useSpeciesLayer({
     setSpeciesData(mapRef.current, mapData);
   }, [mapData, data, mapLoaded, mapRef, controllerRef]);
 
-  // Frame the region once per map (and again when the region changes) while the layer is shown.
   const framedRef = useRef<Map | undefined>(undefined);
   const framedRegionRef = useRef<string | undefined>(undefined);
+
+  // Whether the map is where the user put it: by dragging or zooming, or by asking for a place
+  // (search, home, current location). Moves the page makes itself, to frame a region or a
+  // species or to open a square from the list, are not that. Tracked on every layer, so a place
+  // searched for on another layer is still the place when this one is opened.
+  const placedRef = useRef(false);
+  const followRef = useRef(false); // a move by the user that the region has not caught up with
+  // the part of the map the user is looking at; null while it is a frame the page chose
+  const [view, setView] = useState<Bounds | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapLoaded || !map) return;
+    const place = () => {
+      placedRef.current = true;
+      followRef.current = true;
+      setView(clearBounds(map));
+    };
+    if (startsPlaced && framedRegionRef.current === undefined) place();
+    const onMove = (e: { originalEvent?: unknown; toPlace?: boolean }) => {
+      if (e.originalEvent || e.toPlace) place();
+    };
+    map.on('moveend', onMove);
+    return () => {
+      map.off('moveend', onMove);
+    };
+  }, [mapLoaded, mapRef, startsPlaced]);
+  const pageFramed = () => {
+    placedRef.current = false;
+    followRef.current = false;
+    setView(null);
+  };
+
+  // Frame the region once per map (and again when the region changes) while the layer is shown.
   useEffect(() => {
     const map = mapRef.current;
     if (!active || !mapLoaded || !map || !region) return;
     if (framedRef.current === map && framedRegionRef.current === region.code)
       return;
+    const opening = framedRegionRef.current === undefined;
     framedRef.current = map;
     framedRegionRef.current = region.code;
+    // already somewhere the user chose: stay, and let the region follow the map instead
+    if (opening && followRef.current && !link.region) return;
+    pageFramed();
     const [west, south, east, north] = region.bbox;
     map.fitBounds(
       [
@@ -260,7 +310,7 @@ export function useSpeciesLayer({
       ],
       { padding: framePadding(), duration: 0 }
     );
-  }, [active, mapLoaded, region, mapRef]);
+  }, [active, mapLoaded, region, mapRef, link]);
 
   // Hotspot pins for the selection: asked for the first time the map is zoomed in far enough to
   // show them, kept for as long as the selection is. No pins is a fine answer (a backend without
@@ -297,8 +347,8 @@ export function useSpeciesLayer({
     );
   }, [hotspots, data, mapLoaded, mapRef]);
 
-  // Frame where the species is found, once per species: a coastal bird in a whole state is a few
-  // specks otherwise. Changing the month or the time of day keeps the view the user has.
+  // Frame where the species is found, once per species, unless it is found in the place the user
+  // is looking at: a coastal bird in a whole state is a few specks otherwise. Changing the month or the time of day keeps the view the user has.
   const framedSpeciesRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const map = mapRef.current;
@@ -306,8 +356,17 @@ export function useSpeciesLayer({
     const key = `${data.region}/${data.species.code}`;
     if (framedSpeciesRef.current === key) return;
     framedSpeciesRef.current = key;
+    // Someone looking at Oaxaca wants the bird around Oaxaca: stay when it is found there.
+    if (
+      placedRef.current &&
+      map.getZoom() >= COUNTY_ZOOM &&
+      cellsInView(data, clearBounds(map)).some((cell) => cell.found > 0)
+    ) {
+      return;
+    }
     const bounds = foundBounds(data);
     if (!bounds) return;
+    pageFramed();
     const [west, south, east, north] = bounds;
     map.fitBounds(
       [
@@ -376,8 +435,8 @@ export function useSpeciesLayer({
 
   // The region follows the map. Where the map is centred is looked up after every move, for the
   // "Kings · New York · United States" line; when the USER moved it into another mapped region,
-  // that region takes over. Moves the page makes itself (framing a region or a species) never
-  // switch region: the centre of a frame can lie outside an oddly shaped region.
+  // or asked for a place in one, that region takes over. Moves the page makes itself (framing a
+  // region or a species) never switch region: the centre of a frame can lie outside an oddly shaped region.
   const [place, setPlace] = useState<SpeciesPlace | null>(null);
   useEffect(() => {
     const map = mapRef.current;
@@ -385,10 +444,9 @@ export function useSpeciesLayer({
     let cancelled = false;
     let timer: number | undefined;
     let latest = 0;
-    let byUser = false;
     const look = () => {
-      const follow = byUser;
-      byUser = false;
+      const follow = followRef.current;
+      followRef.current = false;
       const id = ++latest;
       // wrapped: a map dragged round the world reports longitudes past 180
       const centre = map.getCenter().wrap();
@@ -413,8 +471,7 @@ export function useSpeciesLayer({
           if (!cancelled && id === latest) setPlace(null);
         });
     };
-    const onMove = (e: { originalEvent?: unknown }) => {
-      if (e.originalEvent) byUser = true;
+    const onMove = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(look, 350);
     };
@@ -448,6 +505,7 @@ export function useSpeciesLayer({
     period,
     onPeriod: setPeriod,
     data,
+    view,
     loading,
     error,
     hoveredCellId,

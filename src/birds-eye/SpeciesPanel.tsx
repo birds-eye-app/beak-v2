@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
 import {
+  Bounds,
   cellId,
   cellLabel,
+  cellsInView,
   endemicSentence,
   endemicTag,
   formatPercent,
@@ -39,6 +41,8 @@ export type SpeciesPanelProps = {
   period: Period | 'auto';
   onPeriod: (period: Period | 'auto') => void;
   data: SpeciesCellsResponse | null;
+  /** the part of the map the user went to; null while the map shows the whole region */
+  view: Bounds | null;
   loading: boolean;
   error: string | null;
   hoveredCellId: string | null;
@@ -286,6 +290,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   const [copied, setCopied] = useState(false);
   // phones only: the panel is a bottom sheet that starts as a one-line summary over the map
   const [expanded, setExpanded] = useState(false);
+  // list the whole region's places even when the user is looking at one part of it
+  const [listAll, setListAll] = useState(false);
 
   if (region === undefined) {
     return (
@@ -307,7 +313,14 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
     );
   }
 
-  const ranked = data ? data.cells.filter((c) => c.rank !== undefined) : [];
+  const allRanked = data ? data.cells.filter((c) => c.rank !== undefined) : [];
+  const nearRanked =
+    data && props.view
+      ? cellsInView(data, props.view).filter((c) => c.rank !== undefined)
+      : allRanked;
+  // a choice between here and everywhere only means something when they differ
+  const canNarrow = nearRanked.length < allRanked.length;
+  const ranked = listAll ? allRanked : nearRanked;
   const unranked = data
     ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
     : 0;
@@ -367,7 +380,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   <strong>{formatPercent(data.totals.frequency)}</strong> in{' '}
                   {region.name}
                   {ranked.length > 0
-                    ? ` · ${ranked.length} place${ranked.length === 1 ? '' : 's'}`
+                    ? ` · ${ranked.length} place${ranked.length === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
                     : ''}
                 </>
               ) : (
@@ -450,7 +463,36 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
               </p>
               <SeasonBars data={data} month={month} onMonth={props.onMonth} />
 
-              {ranked.length === 0 ? (
+              {canNarrow && (
+                <div
+                  className="species-months"
+                  role="group"
+                  aria-label="Places to list"
+                >
+                  <button
+                    type="button"
+                    className={listAll ? '' : 'selected'}
+                    aria-pressed={!listAll}
+                    onClick={() => setListAll(false)}
+                  >
+                    On the map
+                  </button>
+                  <button
+                    type="button"
+                    className={listAll ? 'selected' : ''}
+                    aria-pressed={listAll}
+                    onClick={() => setListAll(true)}
+                  >
+                    All of {region.name}
+                  </button>
+                </div>
+              )}
+              {ranked.length === 0 && canNarrow ? (
+                <p className="species-hint">
+                  No well-covered square on this part of the map has it. Zoom
+                  out, or list all of {region.name}.
+                </p>
+              ) : ranked.length === 0 ? (
                 <p className="species-hint">
                   {data.totals.cells_found === 0
                     ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month.`
@@ -465,7 +507,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                       : ` (${ranked.length})`}
                   </h4>
                   <ol className="species-list checkbox-scroll-list">
-                    {ranked.slice(0, LIST_LENGTH).map((cell) => (
+                    {ranked.slice(0, LIST_LENGTH).map((cell, i) => (
                       <li
                         key={cellId(cell)}
                         className={
@@ -483,7 +525,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                           onFocus={() => props.onHoverCell(cell)}
                           onBlur={() => props.onHoverCell(null)}
                         >
-                          <span className="species-list-rank">{cell.rank}</span>
+                          <span className="species-list-rank">{i + 1}</span>
                           <span className="species-list-body">
                             <span className="species-list-name">
                               {cellLabel(cell)}
@@ -505,8 +547,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   {unranked > 0 && (
                     <p className="species-footnote">
                       Also found in {unranked} more square
-                      {unranked === 1 ? '' : 's'} with too little data to rank
-                      (faint on the map).
+                      {unranked === 1 ? '' : 's'}
+                      {canNarrow ? ` across ${region.name}` : ''} with too
+                      little data to rank (faint on the map).
                     </p>
                   )}
                 </>
