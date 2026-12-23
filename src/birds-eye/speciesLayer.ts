@@ -38,6 +38,31 @@ export const speciesLayerIds = [
   PIN_LABELS,
 ];
 const LABEL_ZOOM = 11; // hotspot names appear from here in
+// Once the pins carry names they say where to go, and the squares over them hide the
+// streets and parks. So the squares fade to a wash between these zooms. They stay
+// tappable: outings away from any hotspot are only counted in the square.
+const FADE_FROM = 11;
+const FADE_TO = 13;
+const FADED = 0.3; // share of the usual opacity left once zoomed in
+
+const supportOpacity = (factor: number): mapboxgl.Expression => [
+  'match',
+  ['get', 'support'],
+  'strong',
+  SUPPORT_OPACITY.strong * factor,
+  'some',
+  SUPPORT_OPACITY.some * factor,
+  SUPPORT_OPACITY.thin * factor,
+];
+const fading = (full: number): mapboxgl.Expression => [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  FADE_FROM,
+  full,
+  FADE_TO,
+  full * FADED,
+];
 
 // what the pins on each map currently stand for, so a tap can describe one
 type PinContext = {
@@ -182,13 +207,13 @@ export function addSpeciesLayers(
           ...FREQUENCY_STOPS.flat(),
         ],
         'fill-opacity': [
-          'match',
-          ['get', 'support'],
-          'strong',
-          SUPPORT_OPACITY.strong,
-          'some',
-          SUPPORT_OPACITY.some,
-          SUPPORT_OPACITY.thin,
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          FADE_FROM,
+          supportOpacity(1),
+          FADE_TO,
+          supportOpacity(FADED),
         ],
       },
     },
@@ -214,6 +239,10 @@ export function addSpeciesLayers(
           0.25,
           10,
           0.55,
+          FADE_FROM,
+          0.55,
+          FADE_TO,
+          0.55 * FADED,
         ],
         'line-dasharray': [2, 2],
       },
@@ -228,7 +257,11 @@ export function addSpeciesLayers(
       source: SOURCE,
       filter: FOUND,
       layout: { visibility },
-      paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.7 },
+      paint: {
+        'line-color': '#ffffff',
+        'line-width': 1,
+        'line-opacity': fading(0.7),
+      },
     },
     firstSymbol
   );
