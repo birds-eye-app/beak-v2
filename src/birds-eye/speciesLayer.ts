@@ -165,7 +165,9 @@ function blockPopupHtml(
     );
   }
   lines.push(
-    '<p class="species-popup-support">Zoom in for the places.</p>',
+    `<p class="species-popup-support">${
+      cell.support === 'thin' ? `<strong>${SUPPORT_LABEL.thin}.</strong> ` : ''
+    }Zoom in for the places.</p>`,
     '</div>'
   );
   return lines.join('\n');

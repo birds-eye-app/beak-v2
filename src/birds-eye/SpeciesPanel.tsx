@@ -7,9 +7,11 @@ import {
   Bounds,
   cellId,
   cellLabel,
+  darkestShare,
   endemicSentence,
   endemicTag,
   formatPercent,
+  keyPercent,
   FREQUENCY_STOPS,
   Period,
   placesInView,
@@ -110,7 +112,7 @@ function SeasonBars({
   );
 }
 
-function Legend() {
+function Legend({ darkest }: { darkest: number }) {
   const gradient = `linear-gradient(to right, ${FREQUENCY_STOPS.map(
     ([stop, color]) => `${color} ${stop * 100}%`
   ).join(', ')})`;
@@ -121,9 +123,14 @@ function Legend() {
       <div className="species-legend-ramp" style={{ background: gradient }} />
       <div className="species-legend-scale">
         <span>0%</span>
-        <span>50%</span>
-        <span>100%</span>
+        <span>{keyPercent(darkest / 2)}</span>
+        <span>{keyPercent(darkest)}</span>
       </div>
+      {darkest < 1 && (
+        <p className="species-legend-note">
+          Zoomed out, the darkest color is the best big square, not 100%.
+        </p>
+      )}
       <div className="species-legend-keys">
         {(['strong', 'some', 'thin'] as const).map((s) => (
           <span key={s} className="species-legend-key">
@@ -151,7 +158,9 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
       <p>
         Each square is about 2 km across. Its color is the share of birding
         outings there that reported the species, so a dark square is a place
-        where most visits find it, not a place with lots of records.
+        where most visits find it, not a place with lots of records. Zoomed out,
+        squares are added up into bigger ones, and the darkest is the best of
+        those.
       </p>
       <p>
         Only complete eBird checklists of {region.min_minutes} minutes to{' '}
@@ -578,7 +587,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           )}
 
           <div className="species-detail">
-            <Legend />
+            <Legend darkest={props.drawn ? darkestShare(props.drawn) : 1} />
             <button type="button" className="species-share" onClick={copyLink}>
               {copied ? 'Link copied' : '🔗 Copy link to this map'}
             </button>

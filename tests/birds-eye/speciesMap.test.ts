@@ -6,11 +6,13 @@ import {
   cellId,
   cellLabel,
   cellsToGeoJson,
+  darkestShare,
   Endemism,
   endemicSentence,
   endemicTag,
   formatPercent,
   hotspotsToGeoJson,
+  keyPercent,
   foundBounds,
   parseSpeciesLink,
   placeName,
@@ -181,6 +183,57 @@ describe('bigger squares from further out', () => {
       } as SpeciesCellsResponse).map((f) => f.properties?.shade);
     expect(shades(5)).toEqual([1, 0.12]);
     expect(shades()).toEqual([0.04, 0.001]);
+  });
+
+  it('draws a summed square with too little data faint, and does not let it set the scale', () => {
+    // Oaxaca Sparrow, December 2026: 1 outing of 3 was the darkest square in Mexico
+    const lucky = cell({ frequency: 0.3333, support: 'thin' });
+    const good = cell({ lat: 18.5, frequency: 0.2969, support: 'strong' });
+    const half = cell({ lat: 18.6, frequency: 0.14845, support: 'some' });
+    const response = {
+      cell_deg: 0.1,
+      scale: 5,
+      cells: [lucky, good, half],
+    } as SpeciesCellsResponse;
+    expect(darkestShare(response)).toBe(0.2969);
+    expect(
+      cellsToGeoJson(response).map((f) => [
+        f.properties?.shade,
+        f.properties?.support,
+      ])
+    ).toEqual([
+      [1, 'thin'],
+      [1, 'strong'],
+      [0.5, 'some'],
+    ]);
+    // nothing better to go by: still shaded against each other
+    expect(darkestShare({ scale: 5, cells: [lucky] })).toBe(0.3333);
+    // plain squares, and a map with nothing on it, keep the plain key
+    expect(darkestShare({ scale: 1, cells: [lucky, good] })).toBe(1);
+    expect(darkestShare({ scale: 5, cells: [] })).toBe(1);
+  });
+
+  it('writes small shares on the color key so they can be told apart', () => {
+    expect([1, 0.5, 0.2969, 0.14845, 0.008, 0.004].map(keyPercent)).toEqual([
+      '100%',
+      '50%',
+      '30%',
+      '15%',
+      '0.8%',
+      '0.4%',
+    ]);
+  });
+
+  it('says so on the card when a summed square has too little data', () => {
+    const card = (support: SpeciesCell['support']) =>
+      cellPopupHtml(cell({ checklists: 3, found: 1, support }), {
+        species: { name: 'Oaxaca Sparrow' },
+        period: 'day',
+        scale: 5,
+        cell_deg: 0.1,
+      } as SpeciesCellsResponse);
+    expect(card('thin')).toContain('Too little data to rank.');
+    expect(card('strong')).not.toContain('Too little data');
   });
 
   it('describes a summed square as an area, not a place', () => {
