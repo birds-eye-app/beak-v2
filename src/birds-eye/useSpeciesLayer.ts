@@ -75,19 +75,25 @@ function clearBounds(map: Map): Bounds {
   return [nw.lng, se.lat, se.lng, nw.lat];
 }
 
+/**
+ * Where a new map opened: at a place that means something to the user (home, a linked position),
+ * where the map it replaces was (adding an export rebuilds the map), or neither.
+ */
+export type MapStart = 'place' | 'kept' | 'default';
+
 export function useSpeciesLayer({
   mapRef,
   controllerRef,
   mapLoaded,
   active,
-  startsPlaced,
+  mapStartRef,
 }: {
   mapRef: MutableRefObject<Map | undefined>;
   controllerRef: MutableRefObject<SpeciesLayerController | undefined>;
   mapLoaded: boolean;
   active: boolean;
-  /** the map opens somewhere that means something to the user (home, a linked position) */
-  startsPlaced: boolean;
+  /** set whenever a map is created */
+  mapStartRef: MutableRefObject<MapStart | undefined>;
 }) {
   // what the address bar asked for when the page opened (a shared link)
   const link = useMemo(() => parseSpeciesLink(window.location.search), []);
@@ -275,7 +281,7 @@ export function useSpeciesLayer({
       followRef.current = true;
       setView(clearBounds(map));
     };
-    if (startsPlaced && framedRegionRef.current === undefined) place();
+    if (mapStartRef.current === 'place') place();
     const onMove = (e: { originalEvent?: unknown; toPlace?: boolean }) => {
       if (e.originalEvent || e.toPlace) place();
     };
@@ -283,7 +289,8 @@ export function useSpeciesLayer({
     return () => {
       map.off('moveend', onMove);
     };
-  }, [mapLoaded, mapRef, startsPlaced]);
+  }, [mapLoaded, mapRef, mapStartRef]);
+  const isPlaced = useCallback(() => placedRef.current, []);
   const pageFramed = () => {
     placedRef.current = false;
     followRef.current = false;
@@ -297,10 +304,19 @@ export function useSpeciesLayer({
     if (framedRef.current === map && framedRegionRef.current === region.code)
       return;
     const opening = framedRegionRef.current === undefined;
+    const rebuilt = !opening && framedRef.current !== map;
+    const sameRegion = framedRegionRef.current === region.code;
     framedRef.current = map;
     framedRegionRef.current = region.code;
     // already somewhere the user chose: stay, and let the region follow the map instead
     if (opening && followRef.current && !link.region) return;
+    // a rebuilt map is where the last one was, or at home: neither is a reason to zoom out
+    if (
+      rebuilt &&
+      sameRegion &&
+      (mapStartRef.current === 'kept' || placedRef.current)
+    )
+      return;
     pageFramed();
     const [west, south, east, north] = region.bbox;
     map.fitBounds(
@@ -310,7 +326,7 @@ export function useSpeciesLayer({
       ],
       { padding: framePadding(), duration: 0 }
     );
-  }, [active, mapLoaded, region, mapRef, link]);
+  }, [active, mapLoaded, region, mapRef, mapStartRef, link]);
 
   // Hotspot pins for the selection: asked for the first time the map is zoomed in far enough to
   // show them, kept for as long as the selection is. No pins is a fine answer (a backend without
@@ -515,5 +531,5 @@ export function useSpeciesLayer({
     },
   };
 
-  return { panelProps, getCell, hasLink: link.species !== null };
+  return { panelProps, getCell, isPlaced, hasLink: link.species !== null };
 }

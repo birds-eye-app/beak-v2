@@ -26,7 +26,7 @@ import {
   goToPlace,
   TO_PLACE,
 } from './placeSearch';
-import { useSpeciesLayer } from './useSpeciesLayer';
+import { MapStart, useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
   fetchCurrentSpecies,
@@ -400,8 +400,8 @@ export function BirdMap() {
   }, [lifeData]);
   // a link can open on a particular view: layer, map position and that layer's settings
   const viewLink = useMemo(() => parseViewLink(window.location.search), []);
-  // whether the link's position has been used for the first map
-  const linkPositionUsed = useRef(false);
+  // where the current map opened; undefined until there has been one
+  const mapStartRef = useRef<MapStart | undefined>(undefined);
   const [listKind, setListKind] = useState<ListKind>(viewLink.list);
   const [listScope, setListScope] = useState<ListScope>(viewLink.scope);
   // the targets around the map, as fetched; the list beside the map is the part in view
@@ -435,12 +435,16 @@ export function BirdMap() {
   const speciesControllerRef = useRef<SpeciesLayerController | undefined>(
     undefined
   );
-  const { panelProps: speciesPanelProps, getCell } = useSpeciesLayer({
+  const {
+    panelProps: speciesPanelProps,
+    getCell,
+    isPlaced,
+  } = useSpeciesLayer({
     mapRef,
     controllerRef: speciesControllerRef,
     mapLoaded,
     active: activeLayerId === RootLayerIDs.FindSpecies,
-    startsPlaced: Boolean(homeLocation || viewLink.at),
+    mapStartRef,
   });
   const needsUpload =
     lifeData === null &&
@@ -465,14 +469,23 @@ export function BirdMap() {
         `Using home location: ${homeLocation.location_name} (${homeLocation.checklist_count} checklists)`
       );
     }
-    // Opened from a link to a place: start there, and stay where the map is if it has to be
-    // rebuilt (adding an export), instead of jumping to the export's home location.
-    const linked = !viewLink.at
-      ? undefined
-      : linkPositionUsed.current
-        ? { lat: center.lat, lng: center.lng, zoom }
-        : viewLink.at;
-    linkPositionUsed.current = true;
+    // Opened from a link to a place: start there. When the map has to be rebuilt (adding an
+    // export), stay where it is instead of jumping to the export's home location, if the user
+    // chose the place or is looking for a species. The list layers have nothing to stay for
+    // until there is an export, so they open on home.
+    const stays =
+      mapStartRef.current !== undefined &&
+      (Boolean(viewLink.at) ||
+        activeLayerId === RootLayerIDs.FindSpecies ||
+        isPlaced());
+    const linked = stays
+      ? { lat: center.lat, lng: center.lng, zoom }
+      : viewLink.at;
+    mapStartRef.current = stays
+      ? 'kept'
+      : linked || homeLocation
+        ? 'place'
+        : 'default';
     const initialCenter = linked
       ? { lng: linked.lng, lat: linked.lat }
       : homeLocation
@@ -486,7 +499,7 @@ export function BirdMap() {
       zoom: initialZoom,
     });
     mapRef.current = map;
-    // a rebuilt map (a new export changes the home location) must not keep the old position
+    // the state must match the new map, which may have opened somewhere else than the last one
     setCenter(initialCenter);
     setZoom(initialZoom);
     // set by the cleanup below: fetches that resolve after the map is gone must not touch it
