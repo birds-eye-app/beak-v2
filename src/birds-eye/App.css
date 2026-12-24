@@ -764,6 +764,29 @@ select.species-region {
   color: rgb(60, 66, 87);
 }
 
+/* country, then state, then county: the first on its own line, the other two side by side */
+.species-regions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+
+.species-regions select.species-region {
+  flex: 1 1 40%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.species-regions select.species-region:first-child {
+  flex-basis: 100%;
+}
+
+.species-missing {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
 /* where the map is centred: "Kings · New York · United States" */
 .species-place {
   margin: 0 0 6px;
@@ -782,6 +805,12 @@ select.species-region {
 
   .topBar select.species-region {
     margin: 8px 0 0;
+  }
+
+  /* one line on a phone: the map needs the height */
+  .topBar .species-regions select.species-region,
+  .topBar .species-regions select.species-region:first-child {
+    flex: 1 1 0;
   }
 }
 

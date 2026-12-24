@@ -1,17 +1,21 @@
 import React, { useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
+import { RegionIndex } from './regionIndex';
+import { RegionMenu } from './RegionMenu';
 import {
   Bounds,
   cellId,
   cellLabel,
-  cellsInView,
   endemicSentence,
   endemicTag,
   formatPercent,
   FREQUENCY_STOPS,
   Period,
+  placesInView,
   placeTrail,
+  regionPlaces,
+  SpeciesArea,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesMapRegion,
@@ -28,26 +32,31 @@ const LIST_LENGTH = 25;
 export type SpeciesPanelProps = {
   /** undefined while loading, null when the backend has no species map (yet) */
   region: SpeciesMapRegion | null | undefined;
-  regions: SpeciesMapRegion[];
+  index: RegionIndex;
+  areasOf: (code: string) => Promise<SpeciesArea[]>;
   /** where the map is centred; null until known */
   place: SpeciesPlace | null;
   onRegion: (code: string) => void;
   onRetry: () => void;
   options: SpeciesOption[];
   selected: SpeciesOption | null;
+  /** the name of a species that was chosen but does not occur in this region */
+  missing: string | null;
   onSelect: (species: SpeciesOption | null) => void;
   month: number;
   onMonth: (month: number) => void;
   period: Period | 'auto';
   onPeriod: (period: Period | 'auto') => void;
   data: SpeciesCellsResponse | null;
+  /** the squares on the map: smaller than those of `data` once a big country is zoomed in */
+  drawn: SpeciesCellsResponse | null;
   /** the part of the map the user went to; null while the map shows the whole region */
   view: Bounds | null;
   loading: boolean;
   error: string | null;
   hoveredCellId: string | null;
   onHoverCell: (cell: SpeciesCell | null) => void;
-  onClickCell: (cell: SpeciesCell) => void;
+  onClickCell: (cell: SpeciesCell, response: SpeciesCellsResponse) => void;
 };
 
 function monthWindowLabel(months: number[]): string {
@@ -148,9 +157,10 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
         Only complete eBird checklists of {region.min_minutes} minutes to{' '}
         {region.max_minutes / 60} hours covering at most {region.max_km} km
         count, {region.first_year}–{region.last_year}:{' '}
-        {region.checklists.toLocaleString()} outings by{' '}
-        {region.observers.toLocaleString()} observers. Expect to do worse on a
-        shorter visit and better on a longer one.
+        {region.checklists.toLocaleString()} outings
+        {region.observers !== null &&
+          ` by ${region.observers.toLocaleString()} observers`}
+        . Expect to do worse on a shorter visit and better on a longer one.
       </p>
       <p>
         Faint squares rest on few outings or mostly on one person. Blank areas
@@ -181,7 +191,9 @@ export function SpeciesPicker({
   selected,
   onSelect,
   region,
-  regions,
+  index,
+  areasOf,
+  missing,
   place,
   onRegion,
 }: Pick<
@@ -190,7 +202,9 @@ export function SpeciesPicker({
   | 'selected'
   | 'onSelect'
   | 'region'
-  | 'regions'
+  | 'index'
+  | 'areasOf'
+  | 'missing'
   | 'place'
   | 'onRegion'
 >) {
@@ -201,25 +215,24 @@ export function SpeciesPicker({
     specialOnly && special > 0 ? options.filter((o) => o.endemic) : options;
   return (
     <>
-      {region && regions.length > 1 && (
-        <select
-          className="species-region"
-          aria-label="Region"
-          value={region.code}
-          onChange={(e) => onRegion(e.target.value)}
-        >
-          {regions.map((r) => (
-            <option key={r.code} value={r.code}>
-              {r.name}
-            </option>
-          ))}
-        </select>
+      {region && index.regions.length > 1 && (
+        <RegionMenu
+          region={region}
+          index={index}
+          areasOf={areasOf}
+          onRegion={onRegion}
+        />
       )}
       {region && place && (
         <p className="species-place" aria-live="polite">
           {place.region
             ? placeTrail(place)
             : `No data here yet · showing ${region.name}`}
+        </p>
+      )}
+      {region && missing && (
+        <p className="species-missing" role="status">
+          No records of {missing} in {region.name}.
         </p>
       )}
       <Autocomplete
@@ -313,17 +326,20 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
     );
   }
 
-  const allRanked = data ? data.cells.filter((c) => c.rank !== undefined) : [];
-  const nearRanked =
+  const everywhere = data ? regionPlaces(data) : null;
+  const here =
     data && props.view
-      ? cellsInView(data, props.view).filter((c) => c.rank !== undefined)
-      : allRanked;
+      ? placesInView(data, props.drawn, props.view)
+      : everywhere;
   // a choice between here and everywhere only means something when they differ
-  const canNarrow = nearRanked.length < allRanked.length;
-  const ranked = listAll ? allRanked : nearRanked;
-  const unranked = data
-    ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
-    : 0;
+  const canNarrow = !!here && !!everywhere && here.total < everywhere.total;
+  const places = listAll || !canNarrow ? everywhere : here;
+  const placeCount = places?.total ?? 0;
+  // big squares hide how many small ones have too little data
+  const unranked =
+    data && (data.scale ?? 1) === 1
+      ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
+      : 0;
   const shownPeriod = data?.period ?? selected?.period ?? 'day';
 
   const copyLink = async () => {
@@ -343,7 +359,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
       }`}
     >
       <h3 className="desktop-only">
-        {props.regions.length > 1
+        {props.index.regions.length > 1
           ? 'Find a species'
           : `Find a species in ${region.name}`}
       </h3>
@@ -353,7 +369,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           selected={selected}
           onSelect={props.onSelect}
           region={region}
-          regions={props.regions}
+          index={props.index}
+          areasOf={props.areasOf}
+          missing={props.missing}
           place={props.place}
           onRegion={props.onRegion}
         />
@@ -379,8 +397,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                 <>
                   <strong>{formatPercent(data.totals.frequency)}</strong> in{' '}
                   {region.name}
-                  {ranked.length > 0
-                    ? ` · ${ranked.length} place${ranked.length === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
+                  {placeCount > 0
+                    ? ` · ${placeCount.toLocaleString()} place${placeCount === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
                     : ''}
                 </>
               ) : (
@@ -440,12 +458,12 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             >
               {endemicSentence(
                 data.species.endemic ?? selected.endemic,
-                props.regions
+                props.index.regions
               ) && (
                 <p className="species-endemic">
                   {endemicSentence(
                     data.species.endemic ?? selected.endemic,
-                    props.regions
+                    props.index.regions
                   )}
                 </p>
               )}
@@ -487,12 +505,12 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   </button>
                 </div>
               )}
-              {ranked.length === 0 && canNarrow ? (
+              {placeCount === 0 && canNarrow ? (
                 <p className="species-hint">
                   No well-covered square on this part of the map has it. Zoom
                   out, or list all of {region.name}.
                 </p>
-              ) : ranked.length === 0 ? (
+              ) : !places || placeCount === 0 ? (
                 <p className="species-hint">
                   {data.totals.cells_found === 0
                     ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month.`
@@ -502,12 +520,12 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                 <>
                   <h4>
                     Most reliable places
-                    {ranked.length > LIST_LENGTH
-                      ? ` (top ${LIST_LENGTH} of ${ranked.length})`
-                      : ` (${ranked.length})`}
+                    {placeCount > LIST_LENGTH
+                      ? ` (top ${LIST_LENGTH} of ${placeCount.toLocaleString()})`
+                      : ` (${placeCount})`}
                   </h4>
                   <ol className="species-list checkbox-scroll-list">
-                    {ranked.slice(0, LIST_LENGTH).map((cell, i) => (
+                    {places.cells.slice(0, LIST_LENGTH).map((cell, i) => (
                       <li
                         key={cellId(cell)}
                         className={
@@ -517,7 +535,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                         <button
                           type="button"
                           onClick={() => {
-                            props.onClickCell(cell);
+                            props.onClickCell(cell, places.response);
                             setExpanded(false); // phones: get out of the way of the map
                           }}
                           onMouseEnter={() => props.onHoverCell(cell)}
@@ -528,7 +546,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                           <span className="species-list-rank">{i + 1}</span>
                           <span className="species-list-body">
                             <span className="species-list-name">
-                              {cellLabel(cell)}
+                              {(places.response.scale ?? 1) > 1
+                                ? `Around ${cellLabel(cell).replace(/^Near /, '')}`
+                                : cellLabel(cell)}
                             </span>
                             <span className="species-list-detail">
                               {cell.name && cell.area ? `${cell.area} · ` : ''}

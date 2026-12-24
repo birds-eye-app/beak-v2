@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boundsContain,
   buildSpeciesLink,
   cellCenter,
   cellId,
@@ -14,13 +15,16 @@ import {
   parseSpeciesLink,
   placeName,
   placeReachKm,
+  placesInView,
   placeTrail,
+  regionPlaces,
   scaleForZoom,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesHotspot,
   supportNote,
   supportReason,
+  wrapBounds,
 } from '../../src/birds-eye/speciesMap';
 import {
   cellPopupHtml,
@@ -318,6 +322,11 @@ describe('shareable links', () => {
     expect(buildSpeciesLink({ ...link, species: null })).toBe('');
   });
 
+  it('accepts a county as the region', () => {
+    expect(parseSpeciesLink('?region=US-NY-061').region).toBe('US-NY-061');
+    expect(parseSpeciesLink('?region=US-NY-061-1').region).toBeNull();
+  });
+
   it('accepts a state or province as the region', () => {
     expect(parseSpeciesLink('?region=US-NY&species=purtod1').region).toBe(
       'US-NY'
@@ -384,6 +393,28 @@ describe('placeTrail', () => {
       'Mexico'
     );
   });
+
+  it('names the state of a country mapped whole, once', () => {
+    const lares = {
+      region: 'PR',
+      name: 'Puerto Rico',
+      area: 'Lares',
+      state_name: 'Lares',
+    };
+    expect(placeTrail(lares)).toBe('Lares · Puerto Rico');
+    expect(placeTrail({ ...lares, area: 'Downtown' })).toBe(
+      'Downtown · Lares · Puerto Rico'
+    );
+    expect(
+      placeTrail({
+        region: 'MX-OAX',
+        name: 'Oaxaca',
+        area: 'Tehuantepec',
+        state_name: 'Oaxaca',
+        country_name: 'Mexico',
+      })
+    ).toBe('Tehuantepec · Oaxaca · Mexico');
+  });
 });
 
 describe('placeReachKm', () => {
@@ -392,5 +423,95 @@ describe('placeReachKm', () => {
     expect(placeReachKm(8, 40)).toBe(33);
     expect(placeReachKm(6, 25)).toBe(160);
     expect(placeReachKm(3, 25)).toBe(160); // never further than that
+  });
+});
+
+describe('a country too big to send whole', () => {
+  const best = cell({ lat: 18.0, lon: -67.0, rank: 1 });
+  const big: SpeciesCellsResponse = {
+    ...response([
+      cell({ lat: 18.0, lon: -67.0, rank: 1 }),
+      cell({ lat: 30.0, lon: -90.0, rank: 2 }),
+    ]),
+    scale: 25,
+    cell_deg: 0.5,
+    top: { cell_deg: 0.02, ranked: 812, cells: [best] },
+  };
+
+  it('lists its best small squares, and says how many there are', () => {
+    const places = regionPlaces(big);
+    expect(places.cells).toEqual([best]);
+    expect(places.total).toBe(812);
+    // opened as places of 2 km, not as the bigger squares
+    expect(places.response).toMatchObject({ scale: 1, cell_deg: 0.02 });
+    expect(
+      regionPlaces(response([best, cell({ rank: undefined })])).total
+    ).toBe(1);
+  });
+
+  it('lists the small squares in view once the map draws them', () => {
+    const view: [number, number, number, number] = [-67.1, 17.9, -66.9, 18.1];
+    const drawn = {
+      ...big,
+      scale: 1,
+      cell_deg: 0.02,
+      top: null,
+      cells: [best, cell({ lat: 18.04, lon: -67.0, rank: 2 })],
+    };
+    expect(placesInView(big, drawn, view).cells).toHaveLength(2);
+    // zoomed out it draws the big ones: those partly in view count
+    const coarse = placesInView(big, big, view);
+    expect(coarse.cells).toHaveLength(1);
+    expect(coarse.response.scale).toBe(25);
+  });
+});
+
+describe('framing a species in a region with far corners', () => {
+  const mainland = [
+    cell({ lat: 40, lon: -100, rank: 1 }),
+    cell({ lat: 41, lon: -90, rank: 2 }),
+  ];
+  const northern = cell({ lat: 61, lon: -150, rank: 3 });
+
+  it('keeps to the frame of the region when most of its squares are there', () => {
+    const [west, , , north] = foundBounds(
+      response([...mainland, northern]),
+      [-125, 24, -66, 49]
+    )!;
+    expect(west).toBe(-100);
+    expect(north).toBeCloseTo(41.02);
+  });
+
+  it('goes to the corner for a bird that lives there', () => {
+    const bounds = foundBounds(response([northern]), [-125, 24, -66, 49])!;
+    expect(bounds[0]).toBe(-150);
+  });
+});
+
+describe('the date line', () => {
+  it('frames squares on both sides of it a few degrees wide', () => {
+    const [west, , east] = foundBounds(
+      response([
+        cell({ lon: 177.4, rank: 1 }),
+        cell({ lon: 179.9, rank: 2 }),
+        cell({ lon: -179.8, rank: 3 }),
+      ])
+    )!;
+    expect(west).toBeCloseTo(177.4);
+    expect(east).toBeCloseTo(180.22);
+  });
+
+  it('wraps what the map reports', () => {
+    expect(wrapBounds([170, -20, 190, -10])).toEqual([170, -20, -170, -10]);
+    expect(wrapBounds([-300, -95, 100, 95])).toEqual([-180, -90, 180, 90]);
+  });
+
+  it('knows when a part already covers the view', () => {
+    expect(boundsContain([-10, 0, 10, 10], [-5, 1, 5, 9])).toBe(true);
+    expect(boundsContain([-10, 0, 10, 10], [-5, 1, 12, 9])).toBe(false);
+    expect(boundsContain([-10, 0, 10, 10], [-5, -1, 5, 9])).toBe(false);
+    expect(boundsContain([170, 0, -170, 10], [175, 1, -175, 9])).toBe(true);
+    expect(boundsContain([170, 0, -170, 10], [160, 1, -175, 9])).toBe(false);
+    expect(boundsContain([-180, -90, 180, 90], [170, 0, -170, 10])).toBe(true);
   });
 });
