@@ -407,21 +407,40 @@ export function foundBounds(response: SpeciesCellsResponse): Bounds | null {
   ];
 }
 
+/**
+ * The share of outings that gets the darkest color. The 2 km squares keep the plain share, so
+ * it is 1. Summed squares answer "whereabouts", and a bird of a few mountain tops is under 1 %
+ * of the outings in any 50 km square: shaded by that share they would all be nearly white. So
+ * from far out it is the best square on the map. Squares with too little data do not set it,
+ * unless there are no others: one lucky outing of three would make every real place look pale.
+ */
+export function darkestShare(
+  response: Pick<SpeciesCellsResponse, 'scale' | 'cells'>
+): number {
+  if ((response.scale ?? 1) === 1) return 1;
+  const best = (cells: SpeciesCell[]) =>
+    cells.reduce((top, c) => Math.max(top, c.frequency), 0);
+  return (
+    best(response.cells.filter((c) => c.support !== 'thin')) ||
+    best(response.cells) ||
+    1
+  );
+}
+
+/** A share on the color key, where 0.4 % and 0.8 % have to read differently: "0.4%", "15%". */
+export const keyPercent = (share: number): string =>
+  `${Number((share * 100).toPrecision(2))}%`;
+
 /** Squares as GeoJSON polygons, drawn in rank order with the best on top. */
 export function cellsToGeoJson(
   response: SpeciesCellsResponse
 ): Feature<Geometry, GeoJsonProperties>[] {
   const d = response.cell_deg;
-  // Summed squares answer "whereabouts", and a bird of a few mountain tops is under 1 % of the
-  // outings in any 50 km square: shaded by that share they would all be nearly white. So from
-  // far out the shade is relative to the best square on the map, with a floor that keeps every
-  // square with the bird visibly purple. The 2 km squares keep the plain share of outings.
+  // from far out, a floor keeps every square with the bird visibly purple
   const wide = (response.scale ?? 1) > 1;
-  const best = Math.max(...response.cells.map((c) => c.frequency), 0);
+  const darkest = darkestShare(response);
   const shade = (frequency: number) =>
-    wide && best > 0
-      ? Math.max(0.12, Math.min(1, frequency / best))
-      : frequency;
+    wide ? Math.max(0.12, Math.min(1, frequency / darkest)) : frequency;
   return response.cells.map((cell) => {
     const { lat, lon } = cell;
     return {
@@ -443,8 +462,7 @@ export function cellsToGeoJson(
         found: cell.found,
         frequency: cell.frequency,
         shade: shade(cell.frequency),
-        // a summed square is always well covered; its shade already says how good it is
-        support: wide && cell.found ? 'strong' : cell.support,
+        support: cell.support,
         // best squares last = drawn on top where outlines meet
         sort: cell.found ? cell.low : -1,
       },

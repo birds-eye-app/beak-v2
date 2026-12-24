@@ -22,6 +22,7 @@ import {
   buildSpeciesLink,
   cellId,
   cellsInView,
+  darkestShare,
   foundBounds,
   MapScale,
   scaleForZoom,
@@ -246,6 +247,11 @@ export function useSpeciesLayer({
       cancelled = true;
     };
   }, [data, scale]);
+
+  const darkest = useMemo(
+    () => (mapData ? darkestShare(mapData) : 1),
+    [mapData]
+  );
 
   // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
   // Cards are closed when the selection changes, not when only the size of the squares does:
@@ -521,6 +527,7 @@ export function useSpeciesLayer({
     period,
     onPeriod: setPeriod,
     data,
+    darkest,
     view,
     loading,
     error,
