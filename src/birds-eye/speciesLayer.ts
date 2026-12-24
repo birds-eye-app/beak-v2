@@ -453,6 +453,17 @@ export function addSpeciesLayers(
   return {
     /** Fly to a square and pin its card, as if it had been clicked. */
     open(cell: SpeciesCell, response: SpeciesCellsResponse) {
+      const scale = response.scale ?? 1;
+      if (scale > 1) {
+        // a summed square is a way in, not a place: go to what it is made of
+        clear();
+        map.flyTo({
+          center: cellCenter(cell, response.cell_deg),
+          zoom: Math.max(map.getZoom(), zoomInTarget(scale)),
+          essential: true,
+        });
+        return;
+      }
       map.flyTo({
         center: cellCenter(cell, response.cell_deg),
         zoom: Math.max(map.getZoom(), 12),

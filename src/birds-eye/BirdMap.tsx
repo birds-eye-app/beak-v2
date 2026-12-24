@@ -1224,7 +1224,9 @@ export function BirdMap() {
                 selected={speciesPanelProps.selected}
                 onSelect={speciesPanelProps.onSelect}
                 region={speciesPanelProps.region}
-                regions={speciesPanelProps.regions}
+                index={speciesPanelProps.index}
+                areasOf={speciesPanelProps.areasOf}
+                missing={speciesPanelProps.missing}
                 place={speciesPanelProps.place}
                 onRegion={speciesPanelProps.onRegion}
               />

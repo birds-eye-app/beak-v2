@@ -22,13 +22,26 @@ export type SpeciesMapRegion = {
   max_minutes: number;
   max_km: number;
   checklists: number;
-  observers: number;
+  observers: number | null; // not known for a country that is a sum of regions
   cells: number;
-  species: number;
-  bbox: [number, number, number, number]; // west, south, east, north
+  species: number | null;
+  bbox: Bounds;
+  country?: string; // the code of the country it is in (itself, for a country)
+  country_name?: string | null;
 };
 
-export type SpeciesMapMeta = { ready: boolean; regions?: SpeciesMapRegion[] };
+export type SpeciesMapMeta = {
+  ready: boolean;
+  regions?: SpeciesMapRegion[];
+  /** the countries that are mapped as several regions, each the sum of them */
+  countries?: SpeciesMapRegion[];
+};
+
+/** A state or county inside a country, region or state. */
+export type SpeciesArea = Pick<
+  SpeciesMapRegion,
+  'code' | 'name' | 'checklists' | 'observers' | 'bbox'
+>;
 
 /**
  * How special a species is to the region, worked out from where in the world it is recorded.
@@ -39,6 +52,7 @@ export type SpeciesMapMeta = { ready: boolean; regions?: SpeciesMapRegion[] };
 export type Endemism = {
   level: 'endemic' | 'near' | null;
   place: string | null; // region or country code the level refers to
+  place_name?: string | null;
   range: 'tiny' | 'small' | null;
   range_cells: number; // ~27 km squares holding 95 % of its records worldwide
   country_share: number;
@@ -106,6 +120,13 @@ export type SpeciesCellsResponse = {
     checklists: number;
     frequency: number | null;
   }[];
+  /** the part of the region the squares cover, when only a part was asked for */
+  bounds?: Bounds | null;
+  /**
+   * The best 2 km squares, when there were too many to send them all. The backend then answers
+   * with bigger squares than it was asked for: see `scale`.
+   */
+  top?: { cell_deg: number; ranked: number; cells: SpeciesCell[] } | null;
   cells: SpeciesCell[];
 };
 
@@ -119,12 +140,21 @@ export const fetchSpeciesOptions = async (region: string) =>
     })
   ).species;
 
+/** The states or counties directly inside a country, region or state. */
+export const fetchSpeciesAreas = async (region: string) =>
+  (await getJson<{ areas: SpeciesArea[] }>('v1/species_map/areas', { region }))
+    .areas;
+
+const boundsParam = (bounds?: Bounds) =>
+  bounds ? { bounds: bounds.map((v) => v.toFixed(2)).join(',') } : {};
+
 export const fetchSpeciesCells = (
   region: string,
   species: string,
   month: number,
   period: Period | 'auto',
-  scale: MapScale = 1
+  scale: MapScale = 1,
+  bounds?: Bounds
 ) =>
   getJson<SpeciesCellsResponse>('v1/species_map/cells', {
     region,
@@ -132,6 +162,7 @@ export const fetchSpeciesCells = (
     month,
     period,
     ...(scale > 1 ? { scale } : {}),
+    ...boundsParam(bounds),
   });
 
 /**
@@ -182,7 +213,7 @@ export function endemicSentence(
   regions: Pick<SpeciesMapRegion, 'code' | 'name'>[] = []
 ): string {
   if (!e) return '';
-  const place = e.place ? placeName(e.place, regions) : '';
+  const place = e.place ? (e.place_name ?? placeName(e.place, regions)) : '';
   const parts: string[] = [];
   if (e.level === 'endemic') parts.push(`★ Found only in ${place}.`);
   if (e.level === 'near') {
@@ -226,6 +257,7 @@ export type SpeciesHotspotsResponse = {
   species: string;
   period: Period;
   month: number;
+  bounds?: Bounds | null; // the part of the region they are from, if only a part
   available: boolean; // false when the backend has no hotspot tables
   hotspots: SpeciesHotspot[];
 };
@@ -234,13 +266,15 @@ export const fetchSpeciesHotspots = (
   region: string,
   species: string,
   month: number,
-  period: Period | 'auto'
+  period: Period | 'auto',
+  bounds?: Bounds
 ) =>
   getJson<SpeciesHotspotsResponse>('v1/species_map/hotspots', {
     region,
     species,
     month,
     period,
+    ...boundsParam(bounds),
   });
 
 /** Where a point is: the mapped region it falls in (none where nothing is mapped). */
@@ -249,6 +283,12 @@ export type SpeciesPlace = {
   name: string | null;
   /** the county (or its local equivalent) there */
   area: string | null;
+  // the codes to ask for each level by; absent or null where the data does not say
+  country?: string | null;
+  country_name?: string | null;
+  state?: string | null;
+  state_name?: string | null;
+  county?: string | null;
 };
 
 // asked per 0.01 degree (about 1 km): finer would only defeat the caches on the way
@@ -278,19 +318,20 @@ export function placeReachKm(zoom: number, latitude: number): number {
 
 /** "Kings · New York · United States": smallest place first, the way eBird names regions. */
 export function placeTrail(place: SpeciesPlace): string {
-  const parts = [place.area, place.name];
+  const parts = [place.area, place.state_name, place.name];
   // a state or province: name its country too ("US-NY" -> United States)
   if (place.region?.includes('-')) {
     const country = place.region.split('-')[0];
+    let name = place.country_name;
     try {
-      parts.push(
-        new Intl.DisplayNames(['en'], { type: 'region' }).of(country) ?? country
-      );
+      name ??= new Intl.DisplayNames(['en'], { type: 'region' }).of(country);
     } catch {
-      parts.push(country);
+      // the code is better than nothing
     }
+    parts.push(name ?? country);
   }
-  return parts.filter(Boolean).join(' · ');
+  // a county without a name of its own carries its state's
+  return parts.filter((part, i) => part && part !== parts[i - 1]).join(' · ');
 }
 
 /** Hotspots as points; the label is the name with the share of outings under it. */
@@ -372,13 +413,34 @@ export function supportReason(cell: SpeciesCell): string {
 /** west, south, east, north */
 export type Bounds = [number, number, number, number];
 
+/** Splits a view into bounds within -180..180; west above east means across the date line. */
+export function wrapBounds([west, south, east, north]: Bounds): Bounds {
+  const lat = (v: number) => Math.max(-90, Math.min(90, v));
+  if (east - west >= 360) return [-180, lat(south), 180, lat(north)];
+  const wrap = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180;
+  return [wrap(west), lat(south), wrap(east), lat(north)];
+}
+
+/** Whether `inner` lies within `outer`; both may cross the date line. */
+export function boundsContain(outer: Bounds, inner: Bounds): boolean {
+  if (inner[1] < outer[1] || inner[3] > outer[3]) return false;
+  const width = (b: Bounds) => (b[2] >= b[0] ? b[2] - b[0] : b[2] - b[0] + 360);
+  const from = (((inner[0] - outer[0]) % 360) + 360) % 360;
+  return width(outer) >= 360 || from + width(inner) <= width(outer);
+}
+
 /** The squares with their middle inside `view`; all of them when there is no view. */
 export function cellsInView(
   response: SpeciesCellsResponse,
   view: Bounds | null
 ): SpeciesCell[] {
   if (!view) return response.cells;
-  const [west, south, east, north] = view;
+  // a summed square can be bigger than the view: count one that is partly in it
+  const reach = (response.scale ?? 1) > 1 ? response.cell_deg / 2 : 0;
+  const west = view[0] - reach;
+  const south = view[1] - reach;
+  const east = view[2] + reach;
+  const north = view[3] + reach;
   return response.cells.filter((cell) => {
     const [lon, lat] = cellCenter(cell, response.cell_deg);
     // the map can be scrolled past the date line, where its longitudes pass 180
@@ -392,19 +454,77 @@ export function cellsInView(
 /**
  * [west, south, east, north] around the squares where the species was found: the ranked ones
  * when there are any (a single stray record far away should not set the frame), else all of them.
+ * `home` is the region's own frame, which leaves out its far corners: a bird found mostly inside
+ * it is framed inside it, so that a robin in Alaska does not center the United States on Canada.
  */
-export function foundBounds(response: SpeciesCellsResponse): Bounds | null {
+export function foundBounds(
+  response: SpeciesCellsResponse,
+  home?: Bounds
+): Bounds | null {
   const found = response.cells.filter((cell) => cell.found > 0);
   const ranked = found.filter((cell) => cell.support !== 'thin');
-  const cells = ranked.length ? ranked : found;
+  let cells = ranked.length ? ranked : found;
+  if (home) {
+    const inside = cellsInView({ ...response, cells }, home);
+    if (inside.length > cells.length / 2) cells = inside;
+  }
   if (!cells.length) return null;
   const d = response.cell_deg;
+  const latitudes = cells.map((c) => c.lat);
+  // The narrowest frame round the globe is the one that leaves out the widest gap: a bird of
+  // Fiji or the Aleutians is found on both sides of the date line, a few degrees apart.
+  const longitudes = cells.map((c) => c.lon).sort((a, b) => a - b);
+  let west = longitudes[0];
+  let east = longitudes[longitudes.length - 1];
+  let widest = west + 360 - east;
+  for (let i = 1; i < longitudes.length; i++) {
+    if (longitudes[i] - longitudes[i - 1] > widest) {
+      widest = longitudes[i] - longitudes[i - 1];
+      west = longitudes[i];
+      east = longitudes[i - 1] + 360;
+    }
+  }
   return [
-    Math.min(...cells.map((c) => c.lon)),
-    Math.min(...cells.map((c) => c.lat)),
-    Math.max(...cells.map((c) => c.lon)) + d,
-    Math.max(...cells.map((c) => c.lat)) + d,
+    west,
+    latitudes.reduce((a, b) => Math.min(a, b)),
+    east + d,
+    latitudes.reduce((a, b) => Math.max(a, b)) + d,
   ];
+}
+
+/** Squares to list, best first, with the response each belongs to (it knows their size). */
+export type PlaceList = {
+  cells: SpeciesCell[];
+  total: number; // how many there are, when `cells` is only the best of them
+  response: SpeciesCellsResponse;
+};
+
+const ranked = (cells: SpeciesCell[]) =>
+  cells.filter((c) => c.rank !== undefined);
+
+/** The places to list for the whole region: its 2 km squares, however few of them were sent. */
+export function regionPlaces(data: SpeciesCellsResponse): PlaceList {
+  if (!data.top) {
+    const cells = ranked(data.cells);
+    return { cells, total: cells.length, response: data };
+  }
+  const { cells, cell_deg, ranked: total } = data.top;
+  return { cells, total, response: { ...data, cells, cell_deg, scale: 1 } };
+}
+
+/**
+ * The places to list for the part of the map in view. `drawn` is what the map shows, which has
+ * smaller squares than `data` once a big country is zoomed in.
+ */
+export function placesInView(
+  data: SpeciesCellsResponse,
+  drawn: SpeciesCellsResponse | null,
+  view: Bounds
+): PlaceList {
+  const finer = drawn && (drawn.scale ?? 1) < (data.scale ?? 1);
+  const response = finer ? drawn : data;
+  const cells = ranked(cellsInView(response, view));
+  return { cells, total: cells.length, response };
 }
 
 /** Squares as GeoJSON polygons, drawn in rank order with the best on top. */
@@ -417,7 +537,7 @@ export function cellsToGeoJson(
   // far out the shade is relative to the best square on the map, with a floor that keeps every
   // square with the bird visibly purple. The 2 km squares keep the plain share of outings.
   const wide = (response.scale ?? 1) > 1;
-  const best = Math.max(...response.cells.map((c) => c.frequency), 0);
+  const best = response.cells.reduce((a, c) => Math.max(a, c.frequency), 0);
   const shade = (frequency: number) =>
     wide && best > 0
       ? Math.max(0.12, Math.min(1, frequency / best))
@@ -470,7 +590,7 @@ export function parseSpeciesLink(search: string): SpeciesLink {
   const species = q.get('species');
   return {
     region:
-      region && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(region) ? region : null,
+      region && /^[A-Z]{2}(-[A-Z0-9]{1,3}){0,2}$/.test(region) ? region : null,
     species: species && /^[a-z0-9]{3,12}$/.test(species) ? species : null,
     month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
     period: period === 'day' || period === 'night' ? period : 'auto',
