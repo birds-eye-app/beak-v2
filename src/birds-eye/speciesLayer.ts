@@ -15,6 +15,7 @@ import {
   formatPercent,
   FREQUENCY_STOPS,
   hotspotsToGeoJson,
+  hotspotWarnings,
   MID_ZOOM,
   zoomInTarget,
   SpeciesCell,
@@ -76,18 +77,22 @@ const fading = (full: number): mapboxgl.Expression => [
 export const INTO_SQUARE = { intoSquare: true };
 
 // what the pins on each map currently stand for, so a tap can describe one
-type PinContext = {
-  byId: Record<string, SpeciesHotspot>;
+export type HotspotContext = {
   speciesName: string;
   period: string;
+  month: number; // 0 = all year
+  release: string; // eBird's data ends with it
+};
+type PinContext = {
+  byId: Record<string, SpeciesHotspot>;
+  about: HotspotContext;
 };
 const pinContext = new WeakMap<Map, PinContext>();
 
 /** What the card says about one hotspot. Pure, so it can be tested. */
 export function hotspotPopupHtml(
   h: SpeciesHotspot,
-  speciesName: string,
-  period: string
+  { speciesName, period, month, release }: HotspotContext
 ): string {
   const outings = `${h.found.toLocaleString()} of ${h.checklists.toLocaleString()} ${
     period === 'night' ? 'after-dark ' : ''
@@ -98,7 +103,23 @@ export function hotspotPopupHtml(
     `<h4>${escapeHtml(h.name)}</h4>`,
     '<p class="species-popup-area">eBird hotspot</p>',
     `<p><strong>${formatPercent(h.frequency)}</strong> of outings here found ${escapeHtml(speciesName)} (${outings}).</p>`,
-    `<p>Likely range ${formatPercent(h.low)}–${formatPercent(h.high)}.</p>`,
+    ...hotspotWarnings(h, month, release).map(
+      (text) => `<p class="species-popup-warning">⚠ ${escapeHtml(text)}</p>`
+    ),
+    ...(h.by_experience
+      ? [
+          '<dl class="species-popup-split">',
+          `<dt>New here, on your own</dt><dd>about ${formatPercent(h.by_experience.new)}</dd>`,
+          `<dt>🔭 Experienced here, or with a guide</dt><dd>about ${formatPercent(h.by_experience.experienced)}</dd>`,
+          '</dl>',
+        ]
+      : []),
+    // not next to old reports, where it would read as today's odds
+    ...(h.by_experience || h.old
+      ? []
+      : [
+          `<p>Likely range ${formatPercent(h.low)}–${formatPercent(h.high)}.</p>`,
+        ]),
     `<p class="species-popup-support"><strong>${SUPPORT_LABEL[h.support]}.</strong> ${h.checklists.toLocaleString()} outings by ${observers}.</p>`,
     `<a class="ebird-hotspot-link" href="${hotspotUrl(h.id)}" target="_blank" rel="noreferrer">Open on eBird ↗</a>`,
     '</div>',
@@ -295,11 +316,17 @@ export function addSpeciesLayers(
     ],
     layout: { visibility, 'circle-sort-key': ['-', 0, ['get', 'sort']] },
     paint: {
+      // hollow: the share is of outings long ago
       'circle-color': [
-        'interpolate',
-        ['linear'],
-        ['get', 'frequency'],
-        ...FREQUENCY_STOPS.flat(),
+        'case',
+        ['get', 'old'],
+        '#ffffff',
+        [
+          'interpolate',
+          ['linear'],
+          ['get', 'frequency'],
+          ...FREQUENCY_STOPS.flat(),
+        ],
       ],
       'circle-radius': [
         'interpolate',
@@ -402,7 +429,7 @@ export function addSpeciesLayers(
       hover
         .setLngLat([hotspot.lon, hotspot.lat])
         .setOffset(10)
-        .setHTML(hotspotPopupHtml(hotspot, context.speciesName, context.period))
+        .setHTML(hotspotPopupHtml(hotspot, context.about))
         .addTo(map);
       return;
     }
@@ -472,7 +499,7 @@ export function addSpeciesLayers(
     setSpeciesHighlight(map, null);
     const popup = new mapboxgl.Popup({ maxWidth: '280px', offset: 10 })
       .setLngLat([hotspot.lon, hotspot.lat])
-      .setHTML(hotspotPopupHtml(hotspot, context.speciesName, context.period))
+      .setHTML(hotspotPopupHtml(hotspot, context.about))
       .addTo(map);
     popup.on('close', () => {
       if (pinned === popup) pinned = null;
@@ -557,13 +584,16 @@ export function setSpeciesHotspots(
   map: Map,
   hotspots: SpeciesHotspot[],
   zooms?: string[],
-  speciesName = '',
-  period = 'day'
+  about: HotspotContext = {
+    speciesName: '',
+    period: 'day',
+    month: 0,
+    release: '',
+  }
 ) {
   pinContext.set(map, {
     byId: Object.fromEntries(hotspots.map((h) => [h.id, h])),
-    speciesName,
-    period,
+    about,
   });
   const source = map.getSource(HOTSPOTS) as GeoJSONSource | undefined;
   source?.setData({

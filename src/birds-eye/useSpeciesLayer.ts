@@ -540,16 +540,21 @@ export function useSpeciesLayer({
     return hotspotsInView(hidden, view).length > 0;
   }, [areas, squares, drawnHotspots, drawnZooms, zoomLevel, view]);
   const speciesName = selected?.name;
+  const release = region?.release;
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     setSpeciesHotspots(
       mapRef.current,
       drawnHotspots?.hotspots ?? [],
       drawnZooms,
-      speciesName,
-      drawnHotspots?.period
+      {
+        speciesName: speciesName ?? '',
+        period: drawnHotspots?.period ?? 'day',
+        month: drawnHotspots?.month ?? 0,
+        release: release ?? '',
+      }
     );
-  }, [drawnHotspots, drawnZooms, speciesName, mapLoaded, mapRef]);
+  }, [drawnHotspots, drawnZooms, speciesName, release, mapLoaded, mapRef]);
 
   // Which of the two the map shows, where the zoom leaves a choice. Switching closes the card of
   // the one that goes away.
