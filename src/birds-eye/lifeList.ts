@@ -84,7 +84,7 @@ export function isoDate(raw: string): string | undefined {
   return undefined;
 }
 
-const plainName = (commonName: string) =>
+export const plainName = (commonName: string) =>
   commonName.replace(/\s*\(.*\)\s*$/, '');
 
 /** Parse a MyEBirdData.csv. Throws when it is not one. */

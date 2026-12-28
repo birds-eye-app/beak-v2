@@ -19,6 +19,29 @@ export function escapeHtml(text: unknown): string {
 export const hotspotUrl = (locationId: unknown) =>
   `https://ebird.org/hotspot/${encodeURIComponent(String(locationId ?? ''))}/`;
 
+/**
+ * A button for a hotspot's card that opens the list of its birds. Cards are plain HTML, so the page
+ * listens for clicks on these (see BirdMap); it is only shown when the backend has such lists.
+ */
+export const hotspotBirdsButton = (
+  hotspot: { id: string; name: string; lat: number; lon: number },
+  month?: number
+) =>
+  `<button type="button" class="hotspot-birds-button" data-hotspot="${escapeHtml(
+    JSON.stringify({ ...pickPlace(hotspot), month })
+  )}">Birds here</button>`;
+const pickPlace = ({
+  id,
+  name,
+  lat,
+  lon,
+}: {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+}) => ({ id, name, lat, lon });
+
 export function addSourceAndLayer(
   mapRef: Map,
   sourceId: RootLayerIDs,
@@ -383,6 +406,12 @@ export function addSourceAndLayer(
           '<div class=hotspot-popup-container>',
           `<h4>${escapeHtml(locationName)}</h4>`,
           `<p>${checklistCount} average weekly checklists</p>`,
+          hotspotBirdsButton({
+            id: String(locationId),
+            name: String(locationName),
+            lat: coordinates[1],
+            lon: coordinates[0],
+          }),
           `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
           '</div>',
         ].join('\n');
@@ -402,6 +431,12 @@ export function addSourceAndLayer(
           `<p>Likely common species: ${likelySpeciesCount}</p>`,
           `<p>Standard error: ${stdError.toFixed(2)}</p>`,
           `<p>Uncommon species: ${properties.likely_uncommon_species_count || 0}</p>`,
+          hotspotBirdsButton({
+            id: String(locationId),
+            name: String(locationName),
+            lat: coordinates[1],
+            lon: coordinates[0],
+          }),
           `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
           '</div>',
         ].join('\n');
