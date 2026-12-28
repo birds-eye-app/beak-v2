@@ -570,6 +570,15 @@ input[type='radio']:checked::before {
   font-size: 11px;
 }
 
+.species-list-split {
+  font-size: 11px;
+}
+
+.species-list-warning {
+  color: #ffd98a;
+  font-size: 11px;
+}
+
 .species-legend {
   margin-top: 10px;
 }
@@ -631,6 +640,10 @@ input[type='radio']:checked::before {
   box-sizing: border-box;
 }
 
+.species-legend-chip.pin.old {
+  background: #fff;
+}
+
 .species-legend-chip.absent {
   border: 1px dashed #6b7280;
   box-sizing: border-box;
@@ -672,6 +685,29 @@ input[type='radio']:checked::before {
 .species-popup-area,
 .species-popup-support {
   color: #4b5563;
+}
+
+.species-popup-warning {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: #fff4d6;
+  color: #5c4300;
+}
+
+.species-popup-split {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 12px;
+  margin: 6px 0;
+  padding: 5px 0;
+  border: solid #e5e7eb;
+  border-width: 1px 0;
+}
+
+.species-popup-split dd {
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* Phone layout: a compact top bar (layer select, species search) and a bottom sheet. */
