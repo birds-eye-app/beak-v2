@@ -4,7 +4,10 @@ import { SpeciesFilter, VisibleSpeciesWithLocation } from './BirdMap';
 export const SpeciesSelectionList = ({
   visibleSpeciesWithLocation,
   onUpdateToCheckedCodes,
+  tags,
 }: {
+  /** what is worth knowing about a species (endemic, takes experience...), by code */
+  tags?: Record<string, string>;
   visibleSpeciesWithLocation: VisibleSpeciesWithLocation;
   onUpdateToCheckedCodes: (filter: SpeciesFilter) => void;
 }) => {
@@ -111,7 +114,14 @@ export const SpeciesSelectionList = ({
                     style={{ flex: 1, flexDirection: 'row', display: 'flex' }}
                     htmlFor={code}
                   >
-                    <div style={{ flex: 1 }}>{info.species.common_name} </div>
+                    <div style={{ flex: 1 }}>
+                      {info.species.common_name}{' '}
+                      {tags?.[code] && (
+                        <span className="species-list-split target-tag">
+                          {tags[code]}
+                        </span>
+                      )}
+                    </div>
                     <div>
                       {info.lifers.length} /{' '}
                       {

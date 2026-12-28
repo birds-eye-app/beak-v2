@@ -1,6 +1,7 @@
 // Links to a view: which layer, where the map is, and that layer's settings.
 //
 //   ?view=targets&list=year&scope=county&at=40.7245,-73.9434,11
+//   ?view=targets&when=likely&month=5&at=17.07,-96.72,10
 //   ?view=hotspots&month=5&at=17.07,-96.72,10
 //
 // "Find a species" keeps its own older form (?region=PR&species=purtod1, see speciesMap.ts) and
@@ -25,6 +26,8 @@ export type ViewLink = {
   view?: RootLayerIDs;
   list: ListKind;
   scope: ListScope;
+  /** targets: birds likely in `month`, not the ones reported lately */
+  likely?: boolean;
   /** 1-12, or 0 for "not given" */
   month: number;
   at?: MapPosition;
@@ -54,6 +57,7 @@ export function parseViewLink(search: string): ViewLink {
     view,
     list: LIST_KINDS.includes(list) ? list : 'life',
     scope: LIST_SCOPES.includes(scope) ? scope : 'world',
+    ...(q.get('when') === 'likely' ? { likely: true } : {}),
     month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
     at: view ? parsePosition(q.get('at')) : undefined,
   };
@@ -67,11 +71,13 @@ export function buildViewLink(link: ViewLink): string {
   if (link.view === RootLayerIDs.NewLifers) {
     if (link.list !== 'life') q.set('list', link.list);
     if (link.scope !== 'world') q.set('scope', link.scope);
+    if (link.likely) q.set('when', 'likely');
   }
   if (
     link.month &&
     (link.view === RootLayerIDs.PopularHotspots ||
-      link.view === RootLayerIDs.LikelyCommonSpecies)
+      link.view === RootLayerIDs.LikelyCommonSpecies ||
+      (link.view === RootLayerIDs.NewLifers && link.likely))
   ) {
     q.set('month', String(link.month));
   }

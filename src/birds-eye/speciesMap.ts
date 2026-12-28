@@ -31,6 +31,8 @@ export type SpeciesMapRegion = {
 };
 
 export type SpeciesMapMeta = {
+  /** the backend can list the birds of a hotspot, and of the hotspots in view */
+  birds?: boolean;
   ready: boolean;
   regions?: SpeciesMapRegion[];
   /** the countries that are mapped as several regions, each the sum of them */
@@ -247,7 +249,7 @@ export function speciesTag(
   return parts.join(' · ');
 }
 
-const MONTH_NAMES =
+export const MONTH_NAMES =
   'January February March April May June July August September October November December'.split(
     ' '
   );

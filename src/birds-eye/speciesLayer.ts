@@ -4,7 +4,7 @@
 // hotspot. See speciesMap.ts for the data.
 import mapboxgl, { GeoJSONSource, Map } from 'mapbox-gl';
 import { RootLayerIDs } from './constants';
-import { escapeHtml, hotspotUrl } from './map';
+import { escapeHtml, hotspotBirdsButton, hotspotUrl } from './map';
 import {
   ALL_PINS_ZOOM,
   cellCenter,
@@ -121,6 +121,7 @@ export function hotspotPopupHtml(
           `<p>Likely range ${formatPercent(h.low)}–${formatPercent(h.high)}.</p>`,
         ]),
     `<p class="species-popup-support"><strong>${SUPPORT_LABEL[h.support]}.</strong> ${h.checklists.toLocaleString()} outings by ${observers}.</p>`,
+    hotspotBirdsButton(h, month),
     `<a class="ebird-hotspot-link" href="${hotspotUrl(h.id)}" target="_blank" rel="noreferrer">Open on eBird ↗</a>`,
     '</div>',
   ].join('\n');

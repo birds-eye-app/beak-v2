@@ -911,3 +911,137 @@ select.species-region {
   font-weight: 600;
   margin-right: 12px;
 }
+
+/* a hotspot's birds: only offered where the backend has them */
+.hotspot-birds-button {
+  display: none;
+}
+.has-bird-lists .hotspot-birds-button {
+  display: inline-block;
+  margin: 2px 0 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+.targets-when {
+  display: inline-flex;
+}
+.targets-when button {
+  margin: 0;
+  border-radius: 0;
+}
+.targets-when button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.targets-when button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.targets-when button.selected {
+  background: #7e22ce;
+  color: #fff;
+}
+
+.likely-panel .checkbox-scroll-list {
+  margin-top: 6px;
+}
+.likely-back {
+  margin: 2px 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+@media only screen and (min-width: 768px) {
+  .likely-panel .checkbox-scroll-list {
+    max-height: 62vh;
+  }
+}
+
+.hotspot-birds {
+  position: relative;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.hotspot-birds h3 {
+  margin: 0 32px 8px 0;
+  font-size: 17px;
+}
+.hotspot-birds h4 {
+  margin: 14px 0 2px;
+  font-size: 14px;
+}
+.hotspot-birds p {
+  margin: 8px 0;
+}
+.hotspot-birds ul {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.hotspot-birds li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+.hotspot-birds small {
+  display: block;
+  opacity: 0.75;
+}
+.hotspot-bird-share {
+  font-variant-numeric: tabular-nums;
+  font-weight: bold;
+}
+.hotspot-bird-new {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #7e22ce;
+  color: #fff;
+  font-size: 11px;
+}
+.hotspot-birds-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.hotspot-birds-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.hotspot-birds-controls label input {
+  margin: 0;
+}
+.hotspot-birds-controls select {
+  font-size: 16px; /* below 16px iOS zooms the page on focus */
+}
+.hotspot-birds-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 2px 10px;
+  font-size: 18px;
+}
+
+.target-tag {
+  display: block;
+  opacity: 0.85;
+}
+
+/* the panel on the right is 300px wide: do not run on underneath it */
+@media only screen and (min-width: 768px) {
+  .topBar {
+    max-width: calc(100vw - 348px);
+    box-sizing: border-box;
+  }
+}
+
+/* phones: leave some map between the controls and the list */
+@media only screen and (max-width: 768px) {
+  .right-species-bar.likely-panel {
+    max-height: 36vh;
+    max-height: 36dvh;
+  }
+}

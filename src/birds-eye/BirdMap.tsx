@@ -1,3 +1,4 @@
+/* global MouseEvent, Element */
 import InfoIcon from '@mui/icons-material/Info';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
@@ -15,7 +16,14 @@ import { useDebounce } from 'use-debounce';
 import { SpeciesPanel, SpeciesPicker } from './SpeciesPanel';
 import { SpeciesSelectionList } from './SpeciesSelectionList';
 import { addSpeciesLayers, SpeciesLayerController } from './speciesLayer';
-import { parseSpeciesLink } from './speciesMap';
+import {
+  Bounds,
+  fetchSpeciesMapMeta,
+  fetchSpeciesOptions,
+  fetchSpeciesPlace,
+  parseSpeciesLink,
+  speciesTag,
+} from './speciesMap';
 import {
   createPlaceSearch,
   FoundPlace,
@@ -44,6 +52,16 @@ import {
   SubLayerIDs,
 } from './constants';
 import { addSourceAndLayer } from './map';
+import {
+  fetchLikely,
+  LikelyResponse,
+  likelyTargets,
+  likelyToGeoJson,
+  needs,
+} from './likely';
+import { addLikelyLayer, setLikelyData, showLikelyLayer } from './likelyLayer';
+import { LikelyPanel } from './LikelyPanel';
+import { HotspotBirdsDialog, HotspotRef } from './HotspotBirdsDialog';
 import { useMapboxToken } from '../mapboxToken';
 import {
   LifeData,
@@ -344,6 +362,9 @@ function filterResponseToSpecies(
 
 export type SpeciesFilter = 'all' | 'none' | string[];
 
+/** Further out than this, the busiest hotspots in view say little about any one place. */
+const LIKELY_MIN_ZOOM = 7;
+
 /** How far out to ask for hotspots: roughly what the viewport shows at this zoom. */
 const hotspotRadiusKm = (zoom: number) =>
   Math.max(10, Math.min(1000, 200 / Math.pow(2, zoom - 8)));
@@ -402,6 +423,20 @@ export function BirdMap() {
   const [listScope, setListScope] = useState<ListScope>(viewLink.scope);
   // the targets around the map, as fetched; the list beside the map is the part in view
   const [targets, setTargets] = useState<LocationByLiferResponse>({});
+  // Targets come two ways: what was reported lately, or what is usually found in a month
+  const [likelyMode, setLikelyMode] = useState(Boolean(viewLink.likely));
+  const [likely, setLikely] = useState<LikelyResponse | null>(null);
+  const [chosenBird, setChosenBird] = useState<string | undefined>();
+  const [openHotspot, setOpenHotspot] = useState<
+    { hotspot: HotspotRef; month: number } | undefined
+  >();
+  // an older backend has no bird lists: then nothing offers them
+  const [hasBirdLists, setHasBirdLists] = useState(false);
+  useEffect(() => {
+    fetchSpeciesMapMeta()
+      .then((meta) => setHasBirdLists(Boolean(meta.birds)))
+      .catch(() => undefined);
+  }, []);
   // No export is needed to use the map. A shared species link opens on that species; a
   // returning birder opens on their life list; everyone else starts on "Find a species".
   const [activeLayerId, setActiveLayerId] = useState(() => {
@@ -442,6 +477,24 @@ export function BirdMap() {
     active: activeLayerId === RootLayerIDs.FindSpecies,
     mapStartRef,
   });
+  const showsLikely =
+    activeLayerId === RootLayerIDs.NewLifers && likelyMode && hasBirdLists;
+  const needed = useMemo(
+    () => (lifeData ? needs(lifeData, listKind, listScope) : undefined),
+    [lifeData, listKind, listScope]
+  );
+  const likelyHere = useMemo(
+    () =>
+      likely && needed
+        ? likelyTargets(likely, needed)
+        : { birds: [], stops: [] },
+    [likely, needed]
+  );
+  const openHotspotRef = useRef<(id: string) => void>(() => undefined);
+  openHotspotRef.current = (id) => {
+    const hotspot = likely?.hotspots.find((h) => h.id === id);
+    if (hotspot) setOpenHotspot({ hotspot, month: selectedMonth });
+  };
   const needsUpload =
     lifeData === null &&
     (activeLayerId === RootLayerIDs.HistoricalLifers ||
@@ -526,6 +579,8 @@ export function BirdMap() {
 
     map.on('load', () => {
       speciesControllerRef.current = addSpeciesLayers(map, getCell);
+
+      addLikelyLayer(map, (id) => openHotspotRef.current(id));
 
       // the two list layers need the birder's eBird export; everything else does not
       if (lifeData) {
@@ -639,7 +694,7 @@ export function BirdMap() {
     };
 
     const updateMarkers = () => {
-      if (activeLayerId !== RootLayerIDs.NewLifers) return;
+      if (activeLayerId !== RootLayerIDs.NewLifers || showsLikely) return;
       // reset markers on screen for other layers
       for (const rootLayer in markersOnScreen) {
         if (rootLayer !== activeLayerId) {
@@ -703,7 +758,7 @@ export function BirdMap() {
       map.off('render', onRender);
       Object.values(markers).forEach((marker) => marker.remove());
     };
-  }, [activeLayerId, mapLoaded]);
+  }, [activeLayerId, mapLoaded, showsLikely]);
 
   // The species list is the targets inside the current view, straight from the data. (It used
   // to be read back from the drawn map, which missed clustered points and counted a place once
@@ -743,13 +798,107 @@ export function BirdMap() {
       );
       layerIds.forEach((layerId) => {
         if (mapRef.current!.getLayer(layerId)) {
-          const visibility = activeLayerId === rootLayerId ? 'visible' : 'none';
+          const visibility =
+            activeLayerId === rootLayerId && !showsLikely ? 'visible' : 'none';
           console.debug(`Setting visibility for ${layerId} to ${visibility}`);
           mapRef.current!.setLayoutProperty(layerId, 'visibility', visibility);
         }
       });
     });
-  }, [activeLayerId, mapLoaded]);
+    showLikelyLayer(mapRef.current!, showsLikely);
+  }, [activeLayerId, mapLoaded, showsLikely]);
+
+  // Likely targets: every bird at the busiest hotspots in view; the list is applied here
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !lifeData || !showsLikely) return;
+    if (debouncedZoom < LIKELY_MIN_ZOOM) {
+      setLikely(null);
+      return;
+    }
+    const view = map.getBounds();
+    if (!view) return;
+    let stale = false;
+    setShowLoading(true);
+    const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
+    const bounds: Bounds = [
+      wrap(view.getWest()),
+      Math.max(-90, view.getSouth()),
+      wrap(view.getEast()),
+      Math.min(90, view.getNorth()),
+    ];
+    fetchLikely(bounds, selectedMonth)
+      .then((data) => !stale && setLikely(data))
+      .catch((error) => {
+        console.error('Fetch error:', error);
+        if (!stale) setLikely(null);
+      })
+      .finally(() => {
+        if (!stale) setShowLoading(false);
+      });
+    return () => {
+      stale = true;
+      setShowLoading(false);
+    };
+  }, [
+    mapLoaded,
+    lifeData,
+    showsLikely,
+    selectedMonth,
+    debouncedCenter,
+    debouncedZoom,
+  ]);
+  useEffect(() => {
+    if (!mapLoaded || !mapRef.current) return;
+    setLikelyData(mapRef.current, likelyToGeoJson(likelyHere, chosenBird));
+  }, [mapLoaded, likelyHere, chosenBird]);
+
+  // The same marks for the realtime targets, as birds are where the map is looking
+  const [speciesTags, setSpeciesTags] = useState<Record<string, string>>({});
+  const [tagsRegion, setTagsRegion] = useState<string | null>(null);
+  const showsRealtime =
+    activeLayerId === RootLayerIDs.NewLifers && !showsLikely && !!lifeData;
+  useEffect(() => {
+    if (!mapLoaded || !showsRealtime) return;
+    let stale = false;
+    fetchSpeciesPlace(debouncedCenter.lat, debouncedCenter.lng, 33)
+      .then((place) => !stale && setTagsRegion(place.region))
+      .catch(() => undefined); // the list does without them
+    return () => {
+      stale = true;
+    };
+  }, [mapLoaded, showsRealtime, debouncedCenter]);
+  useEffect(() => {
+    if (!tagsRegion) return;
+    let stale = false;
+    fetchSpeciesOptions(tagsRegion)
+      .then((options) => {
+        if (stale) return;
+        setSpeciesTags(
+          Object.fromEntries(options.map((o) => [o.code, speciesTag(o)]))
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [tagsRegion]);
+
+  // "Birds here" on a hotspot's card, which is plain HTML inside the map
+  useEffect(() => {
+    const container = mapContainerRef.current;
+    const onClick = (e: MouseEvent) => {
+      const button = (e.target as Element | null)?.closest?.(
+        '.hotspot-birds-button'
+      );
+      const raw = button?.getAttribute('data-hotspot');
+      if (!raw) return;
+      const { month, ...hotspot } = JSON.parse(raw);
+      setOpenHotspot({ hotspot, month: month ?? selectedMonth });
+    };
+    container?.addEventListener('click', onClick);
+    return () => container?.removeEventListener('click', onClick);
+  }, [selectedMonth]);
 
   // Highlight hovered hotspot marker on the map
   useEffect(() => {
@@ -884,7 +1033,7 @@ export function BirdMap() {
 
   useEffect(() => {
     if (!mapLoaded || !lifeData) return;
-    if (activeLayerId !== RootLayerIDs.NewLifers) return;
+    if (activeLayerId !== RootLayerIDs.NewLifers || showsLikely) return;
 
     // too far out to see sightings from a 50 km search
     if (zoom < 6) {
@@ -927,6 +1076,7 @@ export function BirdMap() {
     mapLoaded,
     lifeData,
     activeLayerId,
+    showsLikely,
     speciesFilter,
     listKind,
     listScope,
@@ -993,6 +1143,7 @@ export function BirdMap() {
       view: activeLayerId,
       list: listKind,
       scope: listScope,
+      likely: likelyMode,
       month: selectedMonth,
       at: {
         lat: debouncedCenter.lat,
@@ -1012,6 +1163,7 @@ export function BirdMap() {
     activeLayerId,
     listKind,
     listScope,
+    likelyMode,
     selectedMonth,
     debouncedCenter,
     debouncedZoom,
@@ -1093,7 +1245,7 @@ export function BirdMap() {
   }, []);
 
   return (
-    <div className="root-container">
+    <div className={`root-container${hasBirdLists ? ' has-bird-lists' : ''}`}>
       <WaitAndUploadModal
         showModal={showUploadModal}
         onClose={() => {
@@ -1163,7 +1315,7 @@ export function BirdMap() {
           <LayerToggle
             id={RootLayerIDs.NewLifers}
             label="Targets"
-            helpText="Recent eBird sightings of species that are not yet on one of your lists: life, year, month or day, for the county, state, country or world. Needs your eBird CSV, which stays in this browser."
+            helpText="Species that are not yet on one of your lists, reported lately or likely this month: life, year, month or day, for the county, state, country or world. Needs your eBird CSV, which stays in this browser."
             checked={activeLayerId === RootLayerIDs.NewLifers}
             onClick={handleClick}
           />
@@ -1295,15 +1447,40 @@ export function BirdMap() {
                 ))}
               </select>
             </label>
+            {hasBirdLists && (
+              <div className="targets-when" role="group" aria-label="Targets">
+                <button
+                  type="button"
+                  className={likelyMode ? '' : 'selected'}
+                  aria-pressed={!likelyMode}
+                  onClick={() => setLikelyMode(false)}
+                >
+                  Realtime
+                </button>
+                <button
+                  type="button"
+                  className={likelyMode ? 'selected' : ''}
+                  aria-pressed={likelyMode}
+                  onClick={() => setLikelyMode(true)}
+                >
+                  Likely
+                </button>
+              </div>
+            )}
             <span className="targets-note">
-              {zoom < 6
-                ? 'Zoom in to see recent sightings.'
-                : 'Reported in the last 2 weeks within 50 km.'}
+              {showsLikely
+                ? zoom < LIKELY_MIN_ZOOM
+                  ? 'Zoom in to see which birds are likely.'
+                  : 'Circles: new birds to expect on an average outing.'
+                : zoom < 6
+                  ? 'Zoom in to see recent sightings.'
+                  : 'Reported in the last 2 weeks within 50 km.'}
             </span>
           </div>
         )}
         {(activeLayerId === RootLayerIDs.PopularHotspots ||
-          activeLayerId === RootLayerIDs.LikelyCommonSpecies) && (
+          activeLayerId === RootLayerIDs.LikelyCommonSpecies ||
+          (showsLikely && lifeData)) && (
           <MonthSelector
             selectedMonth={selectedMonth}
             onMonthChange={setSelectedMonth}
@@ -1318,9 +1495,33 @@ export function BirdMap() {
           | Zoom: {zoom.toFixed(2)} | Mode: {MODE}
         </div>
       )}
+      {showsLikely && likely && (
+        <LikelyPanel
+          targets={likelyHere}
+          month={likely.month}
+          capped={likely.capped}
+          chosen={chosenBird}
+          onChoose={setChosenBird}
+          onOpen={(hotspot) =>
+            setOpenHotspot({ hotspot, month: selectedMonth })
+          }
+        />
+      )}
+      {openHotspot && (
+        <HotspotBirdsDialog
+          key={`${openHotspot.hotspot.id}-${openHotspot.month}`}
+          hotspot={openHotspot.hotspot}
+          month={openHotspot.month}
+          needed={needed}
+          needLabel={`${listLabel(listKind).toLowerCase()}, ${SCOPE_LABELS[listScope].toLowerCase()}`}
+          onClose={() => setOpenHotspot(undefined)}
+        />
+      )}
       {activeLayerId === RootLayerIDs.NewLifers &&
+        !showsLikely &&
         Object.keys(visibleSpeciesWithLocation).length > 0 && (
           <SpeciesSelectionList
+            tags={speciesTags}
             visibleSpeciesWithLocation={visibleSpeciesWithLocation}
             onUpdateToCheckedCodes={(checkedCodes) => {
               console.debug(`updating species filter to ${checkedCodes}`);
