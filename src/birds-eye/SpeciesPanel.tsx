@@ -11,7 +11,9 @@ import {
   endemicSentence,
   endemicTag,
   formatPercent,
+  hotspotsInView,
   keyPercent,
+  MAX_HOTSPOTS,
   FREQUENCY_STOPS,
   Period,
   placesInView,
@@ -20,6 +22,8 @@ import {
   SpeciesArea,
   SpeciesCell,
   SpeciesCellsResponse,
+  SpeciesHotspot,
+  SpeciesHotspotsResponse,
   SpeciesMapRegion,
   SpeciesOption,
   SpeciesPlace,
@@ -56,9 +60,38 @@ export type SpeciesPanelProps = {
   view: Bounds | null;
   loading: boolean;
   error: string | null;
-  hoveredCellId: string | null;
-  onHoverCell: (cell: SpeciesCell | null) => void;
+  /** "Likely areas": squares on the map and in the list, instead of hotspots */
+  areas: boolean;
+  /** the map shows squares: with `areas`, and always from far out */
+  squares: boolean;
+  onAreas: (areas: boolean) => void;
+  /** null until they are here */
+  hotspots: SpeciesHotspotsResponse | null;
+  /** those on the map: the ones around here, when a country has too many to send */
+  drawnHotspots: SpeciesHotspotsResponse | null;
+  /** some hotspots in view are not drawn: a better one is too close by at this zoom */
+  hotspotsHidden: boolean;
+  hotspotsFailed: boolean;
+  /** the square or hotspot pointed at in the list */
+  hoveredId: string | null;
+  onHover: (id: string | null) => void;
   onClickCell: (cell: SpeciesCell, response: SpeciesCellsResponse) => void;
+  onClickHotspot: (hotspot: SpeciesHotspot) => void;
+};
+
+/** One line of the list of places, whichever kind they are. */
+type ListedPlace = {
+  id: string;
+  name: string;
+  detail: string;
+  open: () => void;
+};
+
+const outingsDetail = (
+  p: Pick<SpeciesCell, 'frequency' | 'found' | 'checklists' | 'support'>
+) => {
+  const note = supportNote(p);
+  return `${formatPercent(p.frequency)} of outings (${p.found.toLocaleString()} of ${p.checklists.toLocaleString()})${note ? ` · ${note}` : ''}`;
 };
 
 function monthWindowLabel(months: number[]): string {
@@ -112,7 +145,17 @@ function SeasonBars({
   );
 }
 
-function Legend({ darkest }: { darkest: number }) {
+function Legend({
+  darkest,
+  areas,
+  squares,
+  capped,
+}: {
+  darkest: number;
+  areas: boolean;
+  squares: boolean;
+  capped: boolean;
+}) {
   const gradient = `linear-gradient(to right, ${FREQUENCY_STOPS.map(
     ([stop, color]) => `${color} ${stop * 100}%`
   ).join(', ')})`;
@@ -129,12 +172,19 @@ function Legend({ darkest }: { darkest: number }) {
       {darkest < 1 && (
         <p className="species-legend-note">
           Zoomed out, the darkest color is the best big square, not 100%.
+          {!areas && ' Zoom in for the hotspots.'}
+        </p>
+      )}
+      {!squares && capped && (
+        <p className="species-legend-note">
+          Only the {MAX_HOTSPOTS.toLocaleString()} most reliable hotspots fit on
+          this map. Zoom in for the rest.
         </p>
       )}
       <div className="species-legend-keys">
         {(['strong', 'some', 'thin'] as const).map((s) => (
           <span key={s} className="species-legend-key">
-            <span className="species-legend-chip">
+            <span className={`species-legend-chip${squares ? '' : ' pin'}`}>
               <span
                 style={{ background: swatch, opacity: SUPPORT_OPACITY[s] }}
               />
@@ -142,10 +192,12 @@ function Legend({ darkest }: { darkest: number }) {
             {SUPPORT_LABEL[s]}
           </span>
         ))}
-        <span className="species-legend-key">
-          <span className="species-legend-chip absent" />
-          Well surveyed, never found
-        </span>
+        {squares && (
+          <span className="species-legend-key">
+            <span className="species-legend-chip absent" />
+            Well surveyed, never found
+          </span>
+        )}
       </div>
     </div>
   );
@@ -156,9 +208,14 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
     <details className="species-how">
       <summary>How to read this map</summary>
       <p>
-        Each square is about 2 km across. Its color is the share of birding
-        outings there that reported the species, so a dark square is a place
-        where most visits find it, not a place with lots of records. Zoomed out,
+        Each dot is an eBird hotspot where the species was found. Its color is
+        the share of birding outings there that reported it, so a dark dot is a
+        place where most visits find it, not a place with lots of records. From
+        far out, big squares show where to zoom in.
+      </p>
+      <p>
+        Many outings are not at a hotspot. Squares count those too, and likely
+        areas shows them at every zoom, down to about 2 km across. Zoomed out,
         squares are added up into bigger ones, and the darkest is the best of
         those.
       </p>
@@ -172,10 +229,10 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
         . Expect to do worse on a shorter visit and better on a longer one.
       </p>
       <p>
-        Faint squares rest on few outings or mostly on one person. Blank areas
-        were not surveyed, which says nothing about the bird. Places are ranked
-        by the cautious end of the estimate, so 6 for 6 does not beat 480 of
-        600.
+        Faint dots and squares rest on few outings or mostly on one person. A
+        blank part of the map says nothing about the bird: turn on likely areas
+        to see where people looked and never found it. Places are ranked by the
+        cautious end of the estimate, so 6 for 6 does not beat 480 of 600.
       </p>
       <p>
         Owls and nightjars are mapped from outings that started after 6 pm. A
@@ -335,20 +392,66 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
     );
   }
 
-  const everywhere = data ? regionPlaces(data) : null;
-  const here =
-    data && props.view
-      ? placesInView(data, props.drawn, props.view)
-      : everywhere;
+  const { areas } = props;
+  const listCell =
+    (response: SpeciesCellsResponse) =>
+    (cell: SpeciesCell): ListedPlace => ({
+      id: cellId(cell),
+      name:
+        (response.scale ?? 1) > 1
+          ? `Around ${cellLabel(cell).replace(/^Near /, '')}`
+          : cellLabel(cell),
+      detail: `${cell.name && cell.area ? `${cell.area} · ` : ''}${outingsDetail(cell)}`,
+      open: () => props.onClickCell(cell, response),
+    });
+  const listHotspot = (hotspot: SpeciesHotspot): ListedPlace => ({
+    id: hotspot.id,
+    name: hotspot.name,
+    detail: outingsDetail(hotspot),
+    open: () => props.onClickHotspot(hotspot),
+  });
+  // the best places of the whole region (or of the part in view), and how many there are
+  const list = (view: Bounds | null) => {
+    if (areas) {
+      if (!data) return null;
+      const found = view
+        ? placesInView(data, props.drawn, view)
+        : regionPlaces(data);
+      return {
+        total: found.total,
+        top: found.cells.slice(0, LIST_LENGTH).map(listCell(found.response)),
+      };
+    }
+    const from = view ? props.drawnHotspots : props.hotspots;
+    if (!from) return null;
+    const ranked = hotspotsInView(from.hotspots, view).filter(
+      (h) => h.rank !== undefined
+    );
+    return {
+      total: ranked.length,
+      top: ranked.slice(0, LIST_LENGTH).map(listHotspot),
+    };
+  };
+  const everywhere = list(null);
+  const here = props.view ? list(props.view) : everywhere;
   // a choice between here and everywhere only means something when they differ
   const canNarrow = !!here && !!everywhere && here.total < everywhere.total;
   const places = listAll || !canNarrow ? everywhere : here;
   const placeCount = places?.total ?? 0;
-  // big squares hide how many small ones have too little data
-  const unranked =
-    data && (data.scale ?? 1) === 1
+  const kind = areas ? 'area' : 'hotspot';
+  // a country's list stops at what the backend sends
+  const capped =
+    !areas && (props.hotspots?.hotspots.length ?? 0) >= MAX_HOTSPOTS;
+  const more = capped && (listAll || !canNarrow) ? '+' : '';
+  const unranked = areas
+    ? // big squares hide how many small ones have too little data
+      data && (data.scale ?? 1) === 1
       ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
-      : 0;
+      : 0
+    : capped
+      ? 0
+      : (props.hotspots?.hotspots.filter((h) => h.rank === undefined).length ??
+        0);
   const shownPeriod = data?.period ?? selected?.period ?? 'day';
 
   const copyLink = async () => {
@@ -389,7 +492,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
       {!selected && (
         <p className="species-hint">
           Pick a species to see where birders actually find it: the share of
-          outings that report it, square by square, not the number of records.
+          outings that report it, hotspot by hotspot, not the number of records.
         </p>
       )}
 
@@ -407,7 +510,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   <strong>{formatPercent(data.totals.frequency)}</strong> in{' '}
                   {region.name}
                   {placeCount > 0
-                    ? ` · ${placeCount.toLocaleString()} place${placeCount === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
+                    ? ` · ${placeCount.toLocaleString()}${more} ${kind}${placeCount === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
                     : ''}
                 </>
               ) : (
@@ -416,6 +519,21 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             </span>
             <span aria-hidden="true">{expanded ? '▾ Less' : '▴ More'}</span>
           </button>
+          {props.hotspotsHidden && (
+            <p className="species-hint">
+              Some hotspots are hidden behind better ones close by. Zoom in to
+              see them all.
+            </p>
+          )}
+          {/* above the months: on a phone the map's own logo covers the bottom left corner */}
+          <label className="species-special">
+            <input
+              type="checkbox"
+              checked={areas}
+              onChange={(e) => props.onAreas(e.target.checked)}
+            />
+            Likely areas, not just hotspots
+          </label>
           <div className="species-months" role="group" aria-label="Month">
             <button
               type="button"
@@ -514,59 +632,61 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   </button>
                 </div>
               )}
-              {placeCount === 0 && canNarrow ? (
+              {!areas && !props.hotspots && !props.hotspotsFailed ? (
+                <p className="species-hint">Loading hotspots…</p>
+              ) : placeCount === 0 && canNarrow ? (
                 <p className="species-hint">
-                  No well-covered square on this part of the map has it. Zoom
-                  out, or list all of {region.name}.
+                  {capped && props.squares
+                    ? 'None of the most reliable hotspots are on this part of the map. Zoom in for the ones here'
+                    : `No well-covered ${areas ? 'square' : 'hotspot'} on this part of the map has it. Zoom out`}
+                  , or list all of {region.name}.
                 </p>
               ) : !places || placeCount === 0 ? (
                 <p className="species-hint">
                   {data.totals.cells_found === 0
                     ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month.`
-                    : 'It was found in a few places, but none with enough outings to rank. The faint squares show where.'}
+                    : areas
+                      ? 'It was found in a few places, but none with enough outings to rank. The faint squares show where.'
+                      : props.hotspotsFailed || !props.hotspots?.available
+                        ? 'Could not load the hotspots. Likely areas still works.'
+                        : unranked > 0
+                          ? 'It was found at a few hotspots, but none with enough outings to rank. The faint dots show where. Likely areas also counts outings away from hotspots.'
+                          : 'It was only found away from hotspots. Turn on likely areas to see where.'}
                 </p>
               ) : (
                 <>
                   <h4>
-                    Most reliable places
+                    {areas ? 'Most likely areas' : 'Most reliable hotspots'}
                     {placeCount > LIST_LENGTH
-                      ? ` (top ${LIST_LENGTH} of ${placeCount.toLocaleString()})`
+                      ? ` (top ${LIST_LENGTH} of ${placeCount.toLocaleString()}${more})`
                       : ` (${placeCount})`}
                   </h4>
                   <ol className="species-list checkbox-scroll-list">
-                    {places.cells.slice(0, LIST_LENGTH).map((cell, i) => (
+                    {places.top.map((place, i) => (
                       <li
-                        key={cellId(cell)}
+                        key={place.id}
                         className={
-                          props.hoveredCellId === cellId(cell) ? 'hovered' : ''
+                          props.hoveredId === place.id ? 'hovered' : ''
                         }
                       >
                         <button
                           type="button"
                           onClick={() => {
-                            props.onClickCell(cell, places.response);
+                            place.open();
                             setExpanded(false); // phones: get out of the way of the map
                           }}
-                          onMouseEnter={() => props.onHoverCell(cell)}
-                          onMouseLeave={() => props.onHoverCell(null)}
-                          onFocus={() => props.onHoverCell(cell)}
-                          onBlur={() => props.onHoverCell(null)}
+                          onMouseEnter={() => props.onHover(place.id)}
+                          onMouseLeave={() => props.onHover(null)}
+                          onFocus={() => props.onHover(place.id)}
+                          onBlur={() => props.onHover(null)}
                         >
                           <span className="species-list-rank">{i + 1}</span>
                           <span className="species-list-body">
                             <span className="species-list-name">
-                              {(places.response.scale ?? 1) > 1
-                                ? `Around ${cellLabel(cell).replace(/^Near /, '')}`
-                                : cellLabel(cell)}
+                              {place.name}
                             </span>
                             <span className="species-list-detail">
-                              {cell.name && cell.area ? `${cell.area} · ` : ''}
-                              {formatPercent(cell.frequency)} of outings (
-                              {cell.found.toLocaleString()} of{' '}
-                              {cell.checklists.toLocaleString()})
-                              {supportNote(cell)
-                                ? ` · ${supportNote(cell)}`
-                                : ''}
+                              {place.detail}
                             </span>
                           </span>
                         </button>
@@ -575,7 +695,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                   </ol>
                   {unranked > 0 && (
                     <p className="species-footnote">
-                      Also found in {unranked} more square
+                      Also found {areas ? 'in' : 'at'}{' '}
+                      {unranked.toLocaleString()} more{' '}
+                      {areas ? 'square' : 'hotspot'}
                       {unranked === 1 ? '' : 's'}
                       {canNarrow ? ` across ${region.name}` : ''} with too
                       little data to rank (faint on the map).
@@ -587,7 +709,12 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           )}
 
           <div className="species-detail">
-            <Legend darkest={props.drawn ? darkestShare(props.drawn) : 1} />
+            <Legend
+              darkest={props.drawn ? darkestShare(props.drawn) : 1}
+              areas={areas}
+              squares={props.squares}
+              capped={capped && props.drawnHotspots === props.hotspots}
+            />
             <button type="button" className="species-share" onClick={copyLink}>
               {copied ? 'Link copied' : '🔗 Copy link to this map'}
             </button>

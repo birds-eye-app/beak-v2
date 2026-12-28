@@ -15,6 +15,7 @@ import {
   setSpeciesData,
   setSpeciesHotspots,
   setSpeciesHighlight,
+  setSpeciesVisibility,
   SpeciesLayerController,
 } from './speciesLayer';
 import {
@@ -34,6 +35,10 @@ import {
   cellsInView,
   foundBounds,
   MapScale,
+  hotspotsInView,
+  MAX_HOTSPOTS,
+  pinDrawn,
+  pinZooms,
   scaleForZoom,
   fetchSpeciesAreas,
   fetchSpeciesCells,
@@ -46,11 +51,12 @@ import {
   placeReachKm,
   SpeciesCell,
   SpeciesCellsResponse,
-  SpeciesHotspot,
+  SpeciesHotspotsResponse,
   SpeciesMapRegion,
   SpeciesOption,
   SpeciesArea,
   SpeciesPlace,
+  squaresShown,
   wrapBounds,
 } from './speciesMap';
 
@@ -134,7 +140,9 @@ export function useSpeciesLayer({
   const [data, setData] = useState<SpeciesCellsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hoveredCellId, setHoveredCellId] = useState<string | null>(null);
+  // the "Likely areas" squares at every zoom, instead of hotspots once zoomed in
+  const [areas, setAreas] = useState(link.areas);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   // the map's hover / click handlers look squares up here, whatever data is current
   const lookupRef = useRef<Record<string, SpeciesCell>>({});
@@ -263,11 +271,13 @@ export function useSpeciesLayer({
   const [scale, setScale] = useState<MapScale>(1);
   // everything on the map: what to ask for when only a part of a big country is wanted
   const [onScreen, setOnScreen] = useState<Bounds | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(0); // whole zooms: what the pins are thinned by
   useEffect(() => {
     const map = mapRef.current;
     if (!mapLoaded || !map) return;
     const update = () => {
       setScale(scaleForZoom(map.getZoom()));
+      setZoomLevel(Math.floor(map.getZoom()));
       setOnScreen(mapBounds(map));
     };
     update();
@@ -280,7 +290,7 @@ export function useSpeciesLayer({
   // What the map draws: `data` itself when zoomed in, else the same selection in bigger squares.
   // A common bird in a big country has too many 2 km squares to send, and `data` then has bigger
   // ones than were asked for: zoomed in past those, the map asks for the part it shows.
-  // The totals always come from `data`.
+  // The totals always come from `data`. With hotspots on the map, squares show from far out only.
   const [mapData, setMapData] = useState<SpeciesCellsResponse | null>(null);
   const widerRef = useRef(
     new WeakMap<object, Record<number, SpeciesCellsResponse>>()
@@ -290,9 +300,10 @@ export function useSpeciesLayer({
     asked: MapScale;
     part: SpeciesCellsResponse;
   } | null>(null);
+  const squares = squaresShown(areas, scale);
   const partial = !!data && scale < (data.scale ?? 1);
   useEffect(() => {
-    if (!data || !partial || !onScreen) return;
+    if (!squares || !data || !partial || !onScreen) return;
     const have = partRef.current;
     if (
       have?.of === data &&
@@ -326,8 +337,12 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [data, partial, scale, onScreen]);
+  }, [squares, data, partial, scale, onScreen]);
   useEffect(() => {
+    if (!squares) {
+      setMapData(null); // nothing to fetch for them
+      return;
+    }
     if (partial) return;
     if (!data || scale === (data.scale ?? 1)) {
       setMapData(data);
@@ -359,7 +374,7 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [data, scale, partial]);
+  }, [squares, data, scale, partial]);
 
   // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
   // Cards are closed when the selection changes, not when only the size of the squares does:
@@ -396,8 +411,13 @@ export function useSpeciesLayer({
       setView(clearBounds(map));
     };
     if (mapStartRef.current === 'place') place();
-    const onMove = (e: { originalEvent?: unknown; toPlace?: boolean }) => {
+    const onMove = (e: {
+      originalEvent?: unknown;
+      toPlace?: boolean;
+      intoSquare?: boolean;
+    }) => {
       if (e.originalEvent || e.toPlace) place();
+      else if (e.intoSquare) setView(clearBounds(map));
     };
     map.on('moveend', onMove);
     return () => {
@@ -442,54 +462,102 @@ export function useSpeciesLayer({
     );
   }, [active, mapLoaded, region, mapRef, mapStartRef, link]);
 
-  // Hotspot pins for the selection: asked for the first time the map is zoomed in far enough to
-  // show them, kept for as long as the selection is. No pins is a fine answer (a backend without
-  // hotspot tables, or a failed request): the squares are the whole picture on their own.
-  const [hotspots, setHotspots] = useState<SpeciesHotspot[]>([]);
-  const pinsFor = useRef<SpeciesCellsResponse | null>(null);
-  const pinsWithin = useRef<Bounds | null>(null);
+  // The hotspots for the current selection, asked for alongside its squares. With the squares on
+  // they wait for the zoom where they get pins. A country can have more than the backend sends:
+  // zoomed in, the map then asks for the part it shows.
+  const [hotspots, setHotspots] = useState<SpeciesHotspotsResponse | null>(
+    null
+  );
+  const [hotspotsPart, setHotspotsPart] =
+    useState<SpeciesHotspotsResponse | null>(null);
+  const [hotspotsFailed, setHotspotsFailed] = useState(false);
+  const hotspotsKey =
+    region && selected
+      ? [region.code, selected.code, month, period].join('/')
+      : null;
+  const wantsHotspots = !areas || scale === 1;
+  const hotspotsFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!data) {
-      pinsFor.current = null;
-      setHotspots([]);
+    if (!region || !selected || !hotspotsKey) {
+      hotspotsFor.current = null;
+      setHotspots(null);
+      setHotspotsPart(null);
       return;
     }
-    if (scale !== 1) return;
-    // a selection too big to send whole has too many pins as well: ask for this part of it
-    const part = (data.scale ?? 1) > 1 ? onScreen : null;
-    const same = pinsFor.current === data;
-    if (
-      same &&
-      (!part || (pinsWithin.current && boundsContain(pinsWithin.current, part)))
-    ) {
-      return;
-    }
-    pinsFor.current = data;
-    pinsWithin.current = part;
-    if (!same) setHotspots([]);
-    fetchSpeciesHotspots(
-      data.region,
-      data.species.code,
-      data.month,
-      data.period,
-      part ?? undefined
-    )
+    if (!wantsHotspots || hotspotsFor.current === hotspotsKey) return;
+    hotspotsFor.current = hotspotsKey;
+    setHotspots(null);
+    setHotspotsPart(null);
+    setHotspotsFailed(false);
+    fetchSpeciesHotspots(region.code, selected.code, month, period)
       .then((response) => {
-        if (pinsFor.current !== data || pinsWithin.current !== part) return;
-        if (part) pinsWithin.current = response.bounds ?? part;
-        setHotspots(response.hotspots ?? []);
+        if (hotspotsFor.current === hotspotsKey) setHotspots(response);
       })
-      .catch((e) => console.warn('No hotspot pins:', e));
-  }, [data, scale, onScreen]);
+      .catch((e) => {
+        console.warn('No hotspots:', e);
+        if (hotspotsFor.current !== hotspotsKey) return;
+        hotspotsFor.current = null; // ask again when something changes
+        setHotspotsFailed(true);
+      });
+  }, [region, selected, month, period, hotspotsKey, wantsHotspots]);
+  const hotspotsCapped = (hotspots?.hotspots.length ?? 0) >= MAX_HOTSPOTS;
+  useEffect(() => {
+    if (!hotspots || !hotspotsCapped || !onScreen) return;
+    if (scale > 5) {
+      setHotspotsPart(null); // most of the country: the best of all of it
+      return;
+    }
+    if (hotspotsPart?.bounds && boundsContain(hotspotsPart.bounds, onScreen)) {
+      return;
+    }
+    let cancelled = false;
+    fetchSpeciesHotspots(
+      hotspots.region,
+      hotspots.species,
+      hotspots.month,
+      hotspots.period,
+      onScreen
+    )
+      .then((part) => {
+        if (!cancelled) setHotspotsPart(part);
+      })
+      .catch((e) => console.warn('No hotspots for this part:', e));
+    return () => {
+      cancelled = true;
+    };
+  }, [hotspots, hotspotsCapped, hotspotsPart, scale, onScreen]);
+  const drawnHotspots = hotspotsPart ?? hotspots;
+  const drawnZooms = useMemo(
+    () => pinZooms(drawnHotspots?.hotspots ?? []),
+    [drawnHotspots]
+  );
+  // whether a gap or a lone pin on the map may only be a better hotspot close by
+  const hotspotsHidden = useMemo(() => {
+    if (areas || squares || !drawnHotspots) return false;
+    const hidden = drawnHotspots.hotspots.filter(
+      (_, i) => !pinDrawn(drawnZooms[i], zoomLevel)
+    );
+    return hotspotsInView(hidden, view).length > 0;
+  }, [areas, squares, drawnHotspots, drawnZooms, zoomLevel, view]);
+  const speciesName = selected?.name;
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     setSpeciesHotspots(
       mapRef.current,
-      hotspots,
-      data?.species.name,
-      data?.period
+      drawnHotspots?.hotspots ?? [],
+      drawnZooms,
+      speciesName,
+      drawnHotspots?.period
     );
-  }, [hotspots, data, mapLoaded, mapRef]);
+  }, [drawnHotspots, drawnZooms, speciesName, mapLoaded, mapRef]);
+
+  // Which of the two the map shows, where the zoom leaves a choice. Switching closes the card of
+  // the one that goes away.
+  useEffect(() => {
+    if (!mapLoaded || !mapRef.current) return;
+    controllerRef.current?.clear();
+    setSpeciesVisibility(mapRef.current, active, areas);
+  }, [active, areas, mapLoaded, mapRef, controllerRef]);
 
   // Frame where the species is found, once per species, unless it is found in the place the user
   // is looking at: a coastal bird in a whole state is a few specks otherwise. Changing the month or the time of day keeps the view the user has.
@@ -525,14 +593,9 @@ export function useSpeciesLayer({
 
   useEffect(() => {
     if (mapLoaded && mapRef.current) {
-      setSpeciesHighlight(mapRef.current, hoveredCellId);
+      setSpeciesHighlight(mapRef.current, hoveredId);
     }
-  }, [hoveredCellId, mapLoaded, mapRef]);
-
-  // Leaving the layer closes its cards.
-  useEffect(() => {
-    if (!active) controllerRef.current?.clear();
-  }, [active, controllerRef]);
+  }, [hoveredId, mapLoaded, mapRef]);
 
   // Keep the address bar a shareable link to what is on screen.
   useEffect(() => {
@@ -543,6 +606,7 @@ export function useSpeciesLayer({
       species: selected?.code ?? null,
       month,
       period,
+      areas,
     });
     if (search !== window.location.search) {
       window.history.replaceState(
@@ -551,7 +615,7 @@ export function useSpeciesLayer({
         `${window.location.pathname}${search}${window.location.hash}`
       );
     }
-  }, [active, region, selected, month, period]);
+  }, [active, region, selected, month, period, areas]);
 
   // Another region: its own species list. The chosen species carries over when it occurs there.
   // `frame` is false when the region changed because the user moved the map into it: the map is
@@ -670,11 +734,19 @@ export function useSpeciesLayer({
     view,
     loading,
     error,
-    hoveredCellId,
-    onHoverCell: (cell) => setHoveredCellId(cell ? cellId(cell) : null),
+    areas,
+    squares,
+    onAreas: setAreas,
+    hotspots,
+    drawnHotspots,
+    hotspotsHidden,
+    hotspotsFailed,
+    hoveredId,
+    onHover: setHoveredId,
     drawn: mapData,
     onClickCell: (cell, response) =>
       controllerRef.current?.open(cell, response),
+    onClickHotspot: (hotspot) => controllerRef.current?.openHotspot(hotspot),
   };
 
   return { panelProps, getCell, isPlaced, hasLink: link.species !== null };
