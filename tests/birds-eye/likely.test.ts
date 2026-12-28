@@ -1,4 +1,4 @@
-// cspell:ignore Cyanolyca nanus Cardellina rubra Aegolius Ixtlán nswowl acadicus dwajay
+// cspell:ignore Cyanolyca nanus Cardellina rubra Aegolius Ixtlán nswowl acadicus dwajay redwar
 import { describe, expect, it } from 'vitest';
 import {
   expectedLabel,
