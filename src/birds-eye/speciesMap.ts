@@ -31,6 +31,8 @@ export type SpeciesMapRegion = {
 };
 
 export type SpeciesMapMeta = {
+  /** the backend can list the birds of a hotspot, and of the hotspots in view */
+  birds?: boolean;
   ready: boolean;
   regions?: SpeciesMapRegion[];
   /** the countries that are mapped as several regions, each the sum of them */
@@ -58,6 +60,25 @@ export type Endemism = {
   country_share: number;
 };
 
+/**
+ * A bird that experienced birders, or people out with one, find much more often than newcomers on
+ * their own do. Only there when the gap is large and is not chance: the backend decides.
+ */
+export type Experience = {
+  ratio: number; // how many times as often
+  place: string; // the region or country that was measured in
+  place_name?: string | null;
+};
+
+/** A bird recorded here in only a year or two of all those covered, however many people saw it. */
+export type Rarity = {
+  years: number[];
+  of: number; // how many years are covered
+  first_year: number;
+  place: string;
+  place_name?: string | null;
+};
+
 export type SpeciesOption = {
   code: string;
   name: string;
@@ -69,6 +90,8 @@ export type SpeciesOption = {
   cells: number;
   periods: Period[];
   endemic?: Endemism | null;
+  experience?: Experience | null;
+  rarity?: Rarity | null;
 };
 
 export type SpeciesCell = {
@@ -101,6 +124,8 @@ export type SpeciesCellsResponse = {
     family: string | null;
     period: Period;
     endemic?: Endemism | null;
+    experience?: Experience | null;
+    rarity?: Rarity | null;
   };
   period: Period;
   month: number; // 0 = all year
@@ -203,14 +228,50 @@ export function placeName(
   }
 }
 
-/** The few words shown beside a species in the list: "★ endemic · tiny range". */
-export function endemicTag(e: Endemism | null | undefined): string {
-  if (!e) return '';
+/**
+ * What is worth knowing about a bird before going to look for it, in the few words shown beside it
+ * in the list: "★ Oaxaca endemic · 💎 tiny range · 🔭 takes experience".
+ */
+export function speciesTag(
+  o: Pick<SpeciesOption, 'period' | 'endemic' | 'experience' | 'rarity'>
+): string {
   const parts: string[] = [];
-  if (e.level === 'endemic') parts.push('★ endemic');
-  if (e.level === 'near') parts.push('☆ near-endemic');
-  if (e.range) parts.push(`${e.range} range`);
+  // endemic to what: a stray in New York can be endemic to the US
+  const where = o.endemic?.place
+    ? `${o.endemic.place_name ?? placeName(o.endemic.place)} `
+    : '';
+  if (o.endemic?.level === 'endemic') parts.push(`★ ${where}endemic`);
+  if (o.endemic?.level === 'near') parts.push(`☆ ${where}near-endemic`);
+  if (o.endemic?.range) parts.push(`💎 ${o.endemic.range} range`);
+  if (o.experience) parts.push('🔭 takes experience or a guide');
+  if (o.period === 'night') parts.push('🌙 after dark');
+  if (o.rarity) parts.push('🦄 hardly ever reported');
   return parts.join(' · ');
+}
+
+export const MONTH_NAMES =
+  'January February March April May June July August September October November December'.split(
+    ' '
+  );
+
+/** "July 2026" from "relJul-2026": eBird's data ends there, months before anyone reads this. */
+export function dataEnd(release: string): string {
+  const [, month, year] = /^rel([A-Z][a-z]{2})-(\d{4})$/.exec(release) ?? [];
+  const i = MONTH_NAMES.findIndex((m) => m.startsWith(month));
+  return month && i >= 0 ? `${MONTH_NAMES[i]} ${year}` : release;
+}
+
+export function experienceSentence(e: Experience | null | undefined): string {
+  if (!e) return '';
+  return `🔭 Takes experience or a guide: in ${e.place_name ?? placeName(e.place)}, birders who have either find it about ${e.ratio.toFixed(1)} times as often as newcomers on their own.`;
+}
+
+export function raritySentence(
+  r: Rarity | null | undefined,
+  release: string
+): string {
+  if (!r) return '';
+  return `🦄 Hardly ever reported in ${r.place_name ?? placeName(r.place)}: only in ${r.years.join(' and ')} (eBird data from ${r.first_year} to ${dataEnd(release)}).`;
 }
 
 /** The same, as sentences for the panel. */
@@ -230,7 +291,7 @@ export function endemicSentence(
   if (e.range) {
     const areas = `${e.range_cells} area${e.range_cells === 1 ? '' : 's'}`;
     parts.push(
-      `${e.range === 'tiny' ? 'Tiny' : 'Small'} range: nearly all its records anywhere are in ${areas} about 27 km across.`
+      `💎 ${e.range === 'tiny' ? 'Tiny' : 'Small'} range: nearly all its records anywhere are in ${areas} about 27 km across.`
     );
   }
   return parts.join(' ');
@@ -256,7 +317,47 @@ export type SpeciesHotspot = {
   observers_found: number;
   support: Support;
   rank?: number;
+  // Reasons to read the percentage with care; most hotspots have none.
+  /** all its reports are from before: the last season with one, and the outings after that */
+  old?: { last: string; checklists_since: number; seasons_since: number };
+  /** how many of the reports the same birder made, when that is most of them */
+  one_birder?: number;
+  /** about how often a newcomer alone, and an experienced or guided birder, find it here */
+  by_experience?: { new: number; experienced: number };
 };
+
+/** "Nov–Jan", or '' for the whole year. */
+export const monthWindow = (month: number) => {
+  if (!month) return '';
+  const name = (m: number) => MONTH_NAMES[(m + 12) % 12].slice(0, 3);
+  return `${name(month - 2)}–${name(month)}`;
+};
+
+/**
+ * What to warn about at a hotspot, in words. The data ends months ago, so an old report is always
+ * given with that date: it says what happened up to then and never that the bird is gone.
+ */
+export function hotspotWarnings(
+  h: Pick<SpeciesHotspot, 'old' | 'one_birder' | 'found'>,
+  month: number,
+  release: string
+): string[] {
+  const out: string[] = [];
+  if (h.old) {
+    const when = monthWindow(month);
+    out.push(
+      `Last reported here in ${when ? `${when} ` : ''}${h.old.last}. None on the next ${h.old.checklists_since.toLocaleString()}${when ? ` ${when}` : ''} outings, in data up to ${dataEnd(release)}.`
+    );
+  }
+  if (h.one_birder) {
+    out.push(
+      h.one_birder === h.found
+        ? `One birder made all ${h.found.toLocaleString()} reports.`
+        : `One birder made ${h.one_birder.toLocaleString()} of the ${h.found.toLocaleString()} reports.`
+    );
+  }
+  return out;
+}
 
 export type SpeciesHotspotsResponse = {
   region: string;
@@ -403,12 +504,14 @@ export function hotspotsToGeoJson(
     properties: {
       id: h.id,
       name: h.name,
-      label: `${h.name}\n${formatPercent(h.frequency)}`,
+      // an old percentage next to a name would read as today's odds
+      label: `${h.name}\n${h.old ? 'older reports' : formatPercent(h.frequency)}`,
       frequency: h.frequency,
       support: h.support,
+      old: !!h.old,
       zooms: zooms[i],
       // labels and dots of the most reliable hotspots win where they collide
-      sort: -h.low,
+      sort: (h.old ? 1 : 0) - h.low,
     },
   }));
 }
@@ -680,9 +783,11 @@ export type SpeciesLink = {
 };
 
 /** Read ?species=purtod1&month=3&period=night&region=PR; anything malformed is ignored. */
-export function parseSpeciesLink(search: string): SpeciesLink {
+export function parseSpeciesLink(
+  search: string,
+  today: Date = new Date()
+): SpeciesLink {
   const q = new URLSearchParams(search);
-  const month = Number(q.get('month'));
   const period = q.get('period');
   const region = q.get('region');
   const species = q.get('species');
@@ -690,19 +795,34 @@ export function parseSpeciesLink(search: string): SpeciesLink {
     region:
       region && /^[A-Z]{2}(-[A-Z0-9]{1,3}){0,2}$/.test(region) ? region : null,
     species: species && /^[a-z0-9]{3,12}$/.test(species) ? species : null,
-    month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
+    month: monthInLink(q.get('month'), today),
     period: period === 'day' || period === 'night' ? period : 'auto',
     areas: q.get('areas') === '1',
   };
 }
 
-/** The query string for a selection; defaults are left out so links stay short. */
+/**
+ * The map opens on the current month: over a whole year, a winter gull looks as scarce in January
+ * as in July. All year is a choice, and says so in the link ("month=all").
+ */
+function monthInLink(raw: string | null, today: Date): number {
+  if (raw === 'all') return 0;
+  const month = Number(raw);
+  return raw && Number.isInteger(month) && month >= 1 && month <= 12
+    ? month
+    : today.getMonth() + 1;
+}
+
+/**
+ * The query string for a selection; defaults are left out so links stay short. The month is always
+ * there: "this month" would be another month for whoever opens the link later.
+ */
 export function buildSpeciesLink(link: SpeciesLink): string {
   const q = new URLSearchParams();
   if (link.species) {
     if (link.region) q.set('region', link.region);
     q.set('species', link.species);
-    if (link.month) q.set('month', String(link.month));
+    q.set('month', link.month ? String(link.month) : 'all');
     if (link.period !== 'auto') q.set('period', link.period);
     if (link.areas) q.set('areas', '1');
   }
