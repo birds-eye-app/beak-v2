@@ -35,7 +35,10 @@ import {
   cellsInView,
   foundBounds,
   MapScale,
+  hotspotsInView,
   MAX_HOTSPOTS,
+  pinDrawn,
+  pinZooms,
   scaleForZoom,
   fetchSpeciesAreas,
   fetchSpeciesCells,
@@ -268,11 +271,13 @@ export function useSpeciesLayer({
   const [scale, setScale] = useState<MapScale>(1);
   // everything on the map: what to ask for when only a part of a big country is wanted
   const [onScreen, setOnScreen] = useState<Bounds | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(0); // whole zooms: what the pins are thinned by
   useEffect(() => {
     const map = mapRef.current;
     if (!mapLoaded || !map) return;
     const update = () => {
       setScale(scaleForZoom(map.getZoom()));
+      setZoomLevel(Math.floor(map.getZoom()));
       setOnScreen(mapBounds(map));
     };
     update();
@@ -406,8 +411,13 @@ export function useSpeciesLayer({
       setView(clearBounds(map));
     };
     if (mapStartRef.current === 'place') place();
-    const onMove = (e: { originalEvent?: unknown; toPlace?: boolean }) => {
+    const onMove = (e: {
+      originalEvent?: unknown;
+      toPlace?: boolean;
+      intoSquare?: boolean;
+    }) => {
       if (e.originalEvent || e.toPlace) place();
+      else if (e.intoSquare) setView(clearBounds(map));
     };
     map.on('moveend', onMove);
     return () => {
@@ -517,16 +527,29 @@ export function useSpeciesLayer({
     };
   }, [hotspots, hotspotsCapped, hotspotsPart, scale, onScreen]);
   const drawnHotspots = hotspotsPart ?? hotspots;
+  const drawnZooms = useMemo(
+    () => pinZooms(drawnHotspots?.hotspots ?? []),
+    [drawnHotspots]
+  );
+  // whether a gap or a lone pin on the map may only be a better hotspot close by
+  const hotspotsHidden = useMemo(() => {
+    if (areas || squares || !drawnHotspots) return false;
+    const hidden = drawnHotspots.hotspots.filter(
+      (_, i) => !pinDrawn(drawnZooms[i], zoomLevel)
+    );
+    return hotspotsInView(hidden, view).length > 0;
+  }, [areas, squares, drawnHotspots, drawnZooms, zoomLevel, view]);
   const speciesName = selected?.name;
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     setSpeciesHotspots(
       mapRef.current,
       drawnHotspots?.hotspots ?? [],
+      drawnZooms,
       speciesName,
       drawnHotspots?.period
     );
-  }, [drawnHotspots, speciesName, mapLoaded, mapRef]);
+  }, [drawnHotspots, drawnZooms, speciesName, mapLoaded, mapRef]);
 
   // Which of the two the map shows, where the zoom leaves a choice. Switching closes the card of
   // the one that goes away.
@@ -716,6 +739,7 @@ export function useSpeciesLayer({
     onAreas: setAreas,
     hotspots,
     drawnHotspots,
+    hotspotsHidden,
     hotspotsFailed,
     hoveredId,
     onHover: setHoveredId,

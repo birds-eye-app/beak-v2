@@ -348,12 +348,14 @@ export const ALL_PINS_ZOOM = 10;
 const PIN_SPACING_PX = 14;
 
 /**
- * The zoom from which each hotspot is drawn. A common bird's hotspots would merge into one blob
- * on a map of a whole state, so from further out a pin gives way to a better one closer than
- * about its own width. `hotspots` come best first, and a pin once shown stays when zooming in.
+ * The zooms at which each hotspot is drawn, as digits: "689" is at 6, 8 and 9. From
+ * ALL_PINS_ZOOM in, all of them are. A common bird's hotspots would merge into one blob on a map
+ * of a whole state, so from further out a pin gives way to a better one closer than about its own
+ * width. `hotspots` come best first, and every zoom starts afresh: were a pin to keep its place
+ * from further out, a weak hotspot would hide a better one that only fits once zoomed in.
  */
-export function pinZooms(hotspots: SpeciesHotspot[]): number[] {
-  const zooms = hotspots.map(() => ALL_PINS_ZOOM);
+export function pinZooms(hotspots: SpeciesHotspot[]): string[] {
+  const zooms = hotspots.map(() => '');
   // Web Mercator, as a share of the world's width
   const points = hotspots.map((h) => {
     const sin = Math.sin((h.lat * Math.PI) / 180);
@@ -365,32 +367,36 @@ export function pinZooms(hotspots: SpeciesHotspot[]): number[] {
   for (let zoom = 0; zoom < ALL_PINS_ZOOM; zoom++) {
     const perPin = (512 * 2 ** zoom) / PIN_SPACING_PX;
     const taken = new Map<string, [number, number][]>();
-    const place = (i: number, evenIfClose: boolean) => {
-      const x = points[i][0] * perPin;
-      const y = points[i][1] * perPin;
+    const isTaken = (x: number, y: number) => {
       const [col, row] = [Math.floor(x), Math.floor(y)];
-      for (let c = col - 1; c <= col + 1 && !evenIfClose; c++) {
+      for (let c = col - 1; c <= col + 1; c++) {
         for (let r = row - 1; r <= row + 1; r++) {
           const near = taken.get(`${c},${r}`) ?? [];
-          if (near.some(([a, b]) => Math.hypot(a - x, b - y) < 1)) return;
+          if (near.some(([a, b]) => Math.hypot(a - x, b - y) < 1)) return true;
         }
       }
-      const key = `${col},${row}`;
-      taken.set(key, [...(taken.get(key) ?? []), [x, y]]);
-      zooms[i] = Math.min(zooms[i], zoom);
+      return false;
     };
-    // those already shown from further out keep their place
-    zooms.forEach((z, i) => z < zoom && place(i, true));
-    zooms.forEach((z, i) => z > zoom && place(i, false));
+    points.forEach(([px, py], i) => {
+      const [x, y] = [px * perPin, py * perPin];
+      if (isTaken(x, y)) return;
+      const key = `${Math.floor(x)},${Math.floor(y)}`;
+      taken.set(key, [...(taken.get(key) ?? []), [x, y]]);
+      zooms[i] += zoom;
+    });
   }
   return zooms;
 }
 
+/** Whether a pin with these `pinZooms` is on a map at this zoom. */
+export const pinDrawn = (zooms: string, zoom: number) =>
+  zoom >= ALL_PINS_ZOOM || zooms.includes(String(Math.floor(zoom)));
+
 /** Hotspots as points; the label is the name with the share of outings under it. */
 export function hotspotsToGeoJson(
-  hotspots: SpeciesHotspot[]
+  hotspots: SpeciesHotspot[],
+  zooms: string[] = pinZooms(hotspots)
 ): Feature<Geometry, GeoJsonProperties>[] {
-  const zooms = pinZooms(hotspots);
   return hotspots.map((h, i) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
@@ -400,7 +406,7 @@ export function hotspotsToGeoJson(
       label: `${h.name}\n${formatPercent(h.frequency)}`,
       frequency: h.frequency,
       support: h.support,
-      from: zooms[i],
+      zooms: zooms[i],
       // labels and dots of the most reliable hotspots win where they collide
       sort: -h.low,
     },

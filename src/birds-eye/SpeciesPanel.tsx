@@ -69,6 +69,8 @@ export type SpeciesPanelProps = {
   hotspots: SpeciesHotspotsResponse | null;
   /** those on the map: the ones around here, when a country has too many to send */
   drawnHotspots: SpeciesHotspotsResponse | null;
+  /** some hotspots in view are not drawn: a better one is too close by at this zoom */
+  hotspotsHidden: boolean;
   hotspotsFailed: boolean;
   /** the square or hotspot pointed at in the list */
   hoveredId: string | null;
@@ -173,11 +175,10 @@ function Legend({
           {!areas && ' Zoom in for the hotspots.'}
         </p>
       )}
-      {!squares && (
+      {!squares && capped && (
         <p className="species-legend-note">
-          {capped
-            ? `Only the ${MAX_HOTSPOTS.toLocaleString()} most reliable hotspots fit on this map. Zoom in for the rest.`
-            : 'Zoomed out, the best hotspot stands for others close by.'}
+          Only the {MAX_HOTSPOTS.toLocaleString()} most reliable hotspots fit on
+          this map. Zoom in for the rest.
         </p>
       )}
       <div className="species-legend-keys">
@@ -518,6 +519,12 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             </span>
             <span aria-hidden="true">{expanded ? '▾ Less' : '▴ More'}</span>
           </button>
+          {props.hotspotsHidden && (
+            <p className="species-hint">
+              Some hotspots are hidden behind better ones close by. Zoom in to
+              see them all.
+            </p>
+          )}
           {/* above the months: on a phone the map's own logo covers the bottom left corner */}
           <label className="species-special">
             <input

@@ -17,6 +17,7 @@ import {
   keyPercent,
   foundBounds,
   parseSpeciesLink,
+  pinDrawn,
   pinZooms,
   placeName,
   placeReachKm,
@@ -349,12 +350,34 @@ describe('hotspot pins', () => {
     const near = { ...hotspot, id: 'L2', lon: hotspot.lon + 0.01 };
     const far = { ...hotspot, id: 'L3', lon: hotspot.lon + 40 };
     const [best, crowded, alone] = pinZooms([hotspot, near, far]);
-    expect(best).toBe(0);
-    expect(alone).toBeLessThan(3);
+    expect(best).toBe('0123456789');
+    expect(pinDrawn(alone, 3)).toBe(true);
     // 0.01 degrees is 14 px a little past zoom 9.9
-    expect(crowded).toBe(ALL_PINS_ZOOM);
+    expect(crowded).toBe('');
+    expect(pinDrawn(crowded, 9.9)).toBe(false);
+    expect(pinDrawn(crowded, ALL_PINS_ZOOM)).toBe(true);
     const nearer = { ...hotspot, id: 'L4', lon: hotspot.lon + 0.1 };
-    expect(pinZooms([hotspot, nearer])[1]).toBe(7);
+    expect(pinZooms([hotspot, nearer])[1]).toBe('789');
+  });
+
+  it('never lets a hotspot hide a better one, at any zoom', () => {
+    // in a row, 0.06 degrees apart: from far out the best hides the second, not the third
+    const second = { ...hotspot, id: 'L6', lon: hotspot.lon + 0.06 };
+    const third = { ...hotspot, id: 'L7', lon: hotspot.lon + 0.12 };
+    const [, better, worse] = pinZooms([hotspot, second, third]);
+    expect(pinDrawn(better, 7)).toBe(false);
+    expect(pinDrawn(worse, 7)).toBe(true);
+    // 0.06 degrees is 14 px from about zoom 7.4: the second is on the map from 8, whatever
+    // was drawn beside it further out
+    expect(better).toBe('89');
+  });
+
+  it('gives a spot to the better one even if a worse one had it further out', () => {
+    // the third is 0.03 from the second: at zoom 8 there is room for one of them
+    const second = { ...hotspot, id: 'L8', lon: hotspot.lon + 0.06 };
+    const third = { ...hotspot, id: 'L9', lon: hotspot.lon + 0.09 };
+    const [, better, worse] = pinZooms([hotspot, second, third]);
+    expect([better, worse]).toEqual(['89', '79']);
   });
 
   it('lists the ones in view, also past the date line', () => {

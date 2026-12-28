@@ -6,6 +6,7 @@ import mapboxgl, { GeoJSONSource, Map } from 'mapbox-gl';
 import { RootLayerIDs } from './constants';
 import { escapeHtml, hotspotUrl } from './map';
 import {
+  ALL_PINS_ZOOM,
   cellCenter,
   cellId,
   cellLabel,
@@ -70,6 +71,9 @@ const fading = (full: number): mapboxgl.Expression => [
   FADE_TO,
   full * FADED,
 ];
+
+/** Marks a move as going into a summed square, so the list and its count follow. */
+export const INTO_SQUARE = { intoSquare: true };
 
 // what the pins on each map currently stand for, so a tap can describe one
 type PinContext = {
@@ -283,7 +287,12 @@ export function addSpeciesLayers(
     id: PINS,
     type: 'circle',
     source: HOTSPOTS,
-    filter: ['>=', ['zoom'], ['get', 'from']],
+    // the same rule as pinDrawn
+    filter: [
+      'any',
+      ['>=', ['zoom'], ALL_PINS_ZOOM],
+      ['in', ['to-string', ['floor', ['zoom']]], ['get', 'zooms']],
+    ],
     layout: { visibility, 'circle-sort-key': ['-', 0, ['get', 'sort']] },
     paint: {
       'circle-color': [
@@ -444,11 +453,14 @@ export function addSpeciesLayers(
     if (scale > 1) {
       // a summed square is a way in, not a place: go to what it is made of
       hover.remove();
-      map.flyTo({
-        center: cellCenter(hit.cell, hit.response.cell_deg),
-        zoom: zoomInTarget(scale),
-        essential: true,
-      });
+      map.flyTo(
+        {
+          center: cellCenter(hit.cell, hit.response.cell_deg),
+          zoom: zoomInTarget(scale),
+          essential: true,
+        },
+        INTO_SQUARE
+      );
       return;
     }
     pin(hit.cell, hit.response);
@@ -495,11 +507,14 @@ export function addSpeciesLayers(
       if (scale > 1) {
         // a summed square is a way in, not a place: go to what it is made of
         clear();
-        map.flyTo({
-          center: cellCenter(cell, response.cell_deg),
-          zoom: Math.max(map.getZoom(), zoomInTarget(scale)),
-          essential: true,
-        });
+        map.flyTo(
+          {
+            center: cellCenter(cell, response.cell_deg),
+            zoom: Math.max(map.getZoom(), zoomInTarget(scale)),
+            essential: true,
+          },
+          INTO_SQUARE
+        );
         return;
       }
       map.flyTo({
@@ -541,6 +556,7 @@ export function setSpeciesData(
 export function setSpeciesHotspots(
   map: Map,
   hotspots: SpeciesHotspot[],
+  zooms?: string[],
   speciesName = '',
   period = 'day'
 ) {
@@ -552,7 +568,7 @@ export function setSpeciesHotspots(
   const source = map.getSource(HOTSPOTS) as GeoJSONSource | undefined;
   source?.setData({
     type: 'FeatureCollection',
-    features: hotspotsToGeoJson(hotspots),
+    features: hotspotsToGeoJson(hotspots, zooms),
   });
 }
 
