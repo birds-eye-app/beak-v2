@@ -210,7 +210,7 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
         Each dot is an eBird hotspot where the species was found. Its color is
         the share of birding outings there that reported it, so a dark dot is a
         place where most visits find it, not a place with lots of records. From
-        far out, squares about 50 km across show where to zoom in.
+        far out, big squares show where to zoom in.
       </p>
       <p>
         Many outings are not at a hotspot. Squares count those too, and likely
