@@ -24,6 +24,7 @@ import {
   placeTrail,
   regionPlaces,
   scaleForZoom,
+  squaresShown,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesHotspot,
@@ -171,6 +172,13 @@ describe('bigger squares from further out', () => {
     expect(scaleForZoom(9.5)).toBe(1);
     expect(scaleForZoom(8)).toBe(5);
     expect(scaleForZoom(5)).toBe(25);
+  });
+
+  it('shows squares from far out, and at every zoom with likely areas', () => {
+    expect(squaresShown(false, scaleForZoom(5))).toBe(true);
+    expect(squaresShown(false, scaleForZoom(7))).toBe(false);
+    expect(squaresShown(false, scaleForZoom(12))).toBe(false);
+    expect(squaresShown(true, scaleForZoom(12))).toBe(true);
   });
 
   it('shades summed squares relative to the best one, plain squares by their share', () => {

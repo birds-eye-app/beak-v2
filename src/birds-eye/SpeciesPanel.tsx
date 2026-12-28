@@ -62,6 +62,8 @@ export type SpeciesPanelProps = {
   error: string | null;
   /** "Likely areas": squares on the map and in the list, instead of hotspots */
   areas: boolean;
+  /** the map shows squares: with `areas`, and always from far out */
+  squares: boolean;
   onAreas: (areas: boolean) => void;
   /** null until they are here */
   hotspots: SpeciesHotspotsResponse | null;
@@ -144,10 +146,12 @@ function SeasonBars({
 function Legend({
   darkest,
   areas,
+  squares,
   capped,
 }: {
   darkest: number;
   areas: boolean;
+  squares: boolean;
   capped: boolean;
 }) {
   const gradient = `linear-gradient(to right, ${FREQUENCY_STOPS.map(
@@ -166,9 +170,10 @@ function Legend({
       {darkest < 1 && (
         <p className="species-legend-note">
           Zoomed out, the darkest color is the best big square, not 100%.
+          {!areas && ' Zoom in for the hotspots.'}
         </p>
       )}
-      {!areas && (
+      {!squares && (
         <p className="species-legend-note">
           {capped
             ? `Only the ${MAX_HOTSPOTS.toLocaleString()} most reliable hotspots fit on this map. Zoom in for the rest.`
@@ -178,7 +183,7 @@ function Legend({
       <div className="species-legend-keys">
         {(['strong', 'some', 'thin'] as const).map((s) => (
           <span key={s} className="species-legend-key">
-            <span className={`species-legend-chip${areas ? '' : ' pin'}`}>
+            <span className={`species-legend-chip${squares ? '' : ' pin'}`}>
               <span
                 style={{ background: swatch, opacity: SUPPORT_OPACITY[s] }}
               />
@@ -186,7 +191,7 @@ function Legend({
             {SUPPORT_LABEL[s]}
           </span>
         ))}
-        {areas && (
+        {squares && (
           <span className="species-legend-key">
             <span className="species-legend-chip absent" />
             Well surveyed, never found
@@ -204,12 +209,14 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
       <p>
         Each dot is an eBird hotspot where the species was found. Its color is
         the share of birding outings there that reported it, so a dark dot is a
-        place where most visits find it, not a place with lots of records.
+        place where most visits find it, not a place with lots of records. From
+        far out, squares about 50 km across show where to zoom in.
       </p>
       <p>
-        Many outings are not at a hotspot. Likely areas counts those too, in
-        squares about 2 km across. Zoomed out, squares are added up into bigger
-        ones, and the darkest is the best of those.
+        Many outings are not at a hotspot. Squares count those too, and likely
+        areas shows them at every zoom, down to about 2 km across. Zoomed out,
+        squares are added up into bigger ones, and the darkest is the best of
+        those.
       </p>
       <p>
         Only complete eBird checklists of {region.min_minutes} minutes to{' '}
@@ -622,8 +629,10 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                 <p className="species-hint">Loading hotspots…</p>
               ) : placeCount === 0 && canNarrow ? (
                 <p className="species-hint">
-                  No well-covered {areas ? 'square' : 'hotspot'} on this part of
-                  the map has it. Zoom out, or list all of {region.name}.
+                  {capped && props.squares
+                    ? 'None of the most reliable hotspots are on this part of the map. Zoom in for the ones here'
+                    : `No well-covered ${areas ? 'square' : 'hotspot'} on this part of the map has it. Zoom out`}
+                  , or list all of {region.name}.
                 </p>
               ) : !places || placeCount === 0 ? (
                 <p className="species-hint">
@@ -696,6 +705,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             <Legend
               darkest={props.drawn ? darkestShare(props.drawn) : 1}
               areas={areas}
+              squares={props.squares}
               capped={capped && props.drawnHotspots === props.hotspots}
             />
             <button type="button" className="species-share" onClick={copyLink}>

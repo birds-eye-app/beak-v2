@@ -176,6 +176,12 @@ export function scaleForZoom(zoom: number): MapScale {
   if (zoom >= FINE_ZOOM) return 1;
   return zoom >= MID_ZOOM ? 5 : 25;
 }
+/**
+ * From far out the map shows the biggest squares whether or not "Likely areas" is on: whole
+ * states of pins are a crowd to read, and a country can have more hotspots than can be sent.
+ */
+export const squaresShown = (areas: boolean, scale: MapScale) =>
+  areas || scale === 25;
 /** The zoom at which a square of this scale gives way to the next finer one. */
 export const zoomInTarget = (scale: number) =>
   scale > 5 ? MID_ZOOM + 0.5 : FINE_ZOOM + 0.5;

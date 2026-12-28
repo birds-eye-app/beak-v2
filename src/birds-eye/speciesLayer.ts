@@ -1,6 +1,7 @@
 // Map side of "Find a species": eBird hotspots colored by how often outings there find the bird,
-// faded by how much evidence stands behind the number, and on request ("Likely areas") squares
-// colored the same way, which also count the outings away from any hotspot. See speciesMap.ts for the data.
+// faded by how much evidence stands behind the number. From far out, and on request ("Likely
+// areas") at every zoom, squares colored the same way, which also count the outings away from any
+// hotspot. See speciesMap.ts for the data.
 import mapboxgl, { GeoJSONSource, Map } from 'mapbox-gl';
 import { RootLayerIDs } from './constants';
 import { escapeHtml, hotspotUrl } from './map';
@@ -13,6 +14,7 @@ import {
   formatPercent,
   FREQUENCY_STOPS,
   hotspotsToGeoJson,
+  MID_ZOOM,
   zoomInTarget,
   SpeciesCell,
   SpeciesCellsResponse,
@@ -555,9 +557,10 @@ export function setSpeciesHotspots(
 }
 
 /**
- * What of this layer to show: nothing, the hotspots, or the squares. With the squares, pins wait
- * for the zoom of the 2 km ones: the bigger squares are shaded relative to the best of them, so
- * the same purple would mean two things at once.
+ * What of this layer to show: nothing; the hotspots, giving way to the biggest squares from far
+ * out; or squares at every zoom (`areas`). Pins never share the map with squares bigger than the
+ * 2 km ones: those are shaded relative to the best of them, so the same purple would mean two
+ * things at once.
  */
 export function setSpeciesVisibility(
   map: Map,
@@ -570,10 +573,13 @@ export function setSpeciesVisibility(
       .forEach((id) =>
         map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none')
       );
-  set(AREA_LAYERS, active && areas);
+  set(AREA_LAYERS, active);
   set(PIN_LAYERS, active);
+  AREA_LAYERS.filter((id) => map.getLayer(id)).forEach((id) =>
+    map.setLayerZoomRange(id, 0, areas ? 24 : MID_ZOOM)
+  );
   if (map.getLayer(PINS)) {
-    map.setLayerZoomRange(PINS, areas ? FINE_ZOOM : 0, 24);
+    map.setLayerZoomRange(PINS, areas ? FINE_ZOOM : MID_ZOOM, 24);
   }
 }
 

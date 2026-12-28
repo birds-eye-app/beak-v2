@@ -53,6 +53,7 @@ import {
   SpeciesOption,
   SpeciesArea,
   SpeciesPlace,
+  squaresShown,
   wrapBounds,
 } from './speciesMap';
 
@@ -136,7 +137,7 @@ export function useSpeciesLayer({
   const [data, setData] = useState<SpeciesCellsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // the "Likely areas" squares, instead of just the hotspots
+  // the "Likely areas" squares at every zoom, instead of hotspots once zoomed in
   const [areas, setAreas] = useState(link.areas);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -284,7 +285,7 @@ export function useSpeciesLayer({
   // What the map draws: `data` itself when zoomed in, else the same selection in bigger squares.
   // A common bird in a big country has too many 2 km squares to send, and `data` then has bigger
   // ones than were asked for: zoomed in past those, the map asks for the part it shows.
-  // The totals always come from `data`.
+  // The totals always come from `data`. With hotspots on the map, squares show from far out only.
   const [mapData, setMapData] = useState<SpeciesCellsResponse | null>(null);
   const widerRef = useRef(
     new WeakMap<object, Record<number, SpeciesCellsResponse>>()
@@ -294,9 +295,10 @@ export function useSpeciesLayer({
     asked: MapScale;
     part: SpeciesCellsResponse;
   } | null>(null);
+  const squares = squaresShown(areas, scale);
   const partial = !!data && scale < (data.scale ?? 1);
   useEffect(() => {
-    if (!areas || !data || !partial || !onScreen) return;
+    if (!squares || !data || !partial || !onScreen) return;
     const have = partRef.current;
     if (
       have?.of === data &&
@@ -330,10 +332,10 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [areas, data, partial, scale, onScreen]);
+  }, [squares, data, partial, scale, onScreen]);
   useEffect(() => {
-    if (!areas) {
-      setMapData(null); // the squares are not shown: nothing to fetch for them
+    if (!squares) {
+      setMapData(null); // nothing to fetch for them
       return;
     }
     if (partial) return;
@@ -367,7 +369,7 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [areas, data, scale, partial]);
+  }, [squares, data, scale, partial]);
 
   // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
   // Cards are closed when the selection changes, not when only the size of the squares does:
@@ -526,7 +528,8 @@ export function useSpeciesLayer({
     );
   }, [drawnHotspots, speciesName, mapLoaded, mapRef]);
 
-  // Which of the two the map shows. Switching closes the card of the one that goes away.
+  // Which of the two the map shows, where the zoom leaves a choice. Switching closes the card of
+  // the one that goes away.
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     controllerRef.current?.clear();
@@ -709,6 +712,7 @@ export function useSpeciesLayer({
     loading,
     error,
     areas,
+    squares,
     onAreas: setAreas,
     hotspots,
     drawnHotspots,
