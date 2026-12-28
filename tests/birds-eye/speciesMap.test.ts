@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_PINS_ZOOM,
   boundsContain,
   buildSpeciesLink,
   cellCenter,
@@ -11,10 +12,12 @@ import {
   endemicSentence,
   endemicTag,
   formatPercent,
+  hotspotsInView,
   hotspotsToGeoJson,
   keyPercent,
   foundBounds,
   parseSpeciesLink,
+  pinZooms,
   placeName,
   placeReachKm,
   placesInView,
@@ -333,6 +336,29 @@ describe('hotspot pins', () => {
     expect(html).toContain('38 outings by 21 observers.');
     expect(html).toContain('L123');
   });
+
+  it('gives way to a better pin close by until zoomed in', () => {
+    const near = { ...hotspot, id: 'L2', lon: hotspot.lon + 0.01 };
+    const far = { ...hotspot, id: 'L3', lon: hotspot.lon + 40 };
+    const [best, crowded, alone] = pinZooms([hotspot, near, far]);
+    expect(best).toBe(0);
+    expect(alone).toBeLessThan(3);
+    // 0.01 degrees is 14 px a little past zoom 9.9
+    expect(crowded).toBe(ALL_PINS_ZOOM);
+    const nearer = { ...hotspot, id: 'L4', lon: hotspot.lon + 0.1 };
+    expect(pinZooms([hotspot, nearer])[1]).toBe(7);
+  });
+
+  it('lists the ones in view, also past the date line', () => {
+    const pacific = { ...hotspot, id: 'L5', lat: -17, lon: -179 };
+    expect(hotspotsInView([hotspot, pacific], [-67, 18, -66, 19])).toEqual([
+      hotspot,
+    ]);
+    expect(hotspotsInView([hotspot, pacific], [178, -18, 182, -16])).toEqual([
+      pacific,
+    ]);
+    expect(hotspotsInView([hotspot, pacific], null)).toHaveLength(2);
+  });
 });
 
 describe('cellsToGeoJson', () => {
@@ -364,6 +390,7 @@ describe('shareable links', () => {
       species: 'purtod1',
       month: 3,
       period: 'night' as const,
+      areas: false,
     };
     expect(buildSpeciesLink(link)).toBe(
       '?region=PR&species=purtod1&month=3&period=night'
@@ -373,6 +400,9 @@ describe('shareable links', () => {
       '?region=PR&species=purtod1'
     );
     expect(buildSpeciesLink({ ...link, species: null })).toBe('');
+    const areas = buildSpeciesLink({ ...link, areas: true });
+    expect(areas).toContain('&areas=1');
+    expect(parseSpeciesLink(areas).areas).toBe(true);
   });
 
   it('accepts a county as the region', () => {
@@ -390,12 +420,19 @@ describe('shareable links', () => {
   it('ignores anything malformed', () => {
     expect(
       parseSpeciesLink('?region=pr&species=<script>&month=13&period=dusk')
-    ).toEqual({ region: null, species: null, month: 0, period: 'auto' });
+    ).toEqual({
+      region: null,
+      species: null,
+      month: 0,
+      period: 'auto',
+      areas: false,
+    });
     expect(parseSpeciesLink('')).toEqual({
       region: null,
       species: null,
       month: 0,
       period: 'auto',
+      areas: false,
     });
   });
 });

@@ -14,11 +14,7 @@ import { BarLoader } from 'react-spinners';
 import { useDebounce } from 'use-debounce';
 import { SpeciesPanel, SpeciesPicker } from './SpeciesPanel';
 import { SpeciesSelectionList } from './SpeciesSelectionList';
-import {
-  addSpeciesLayers,
-  SpeciesLayerController,
-  speciesLayerIds,
-} from './speciesLayer';
+import { addSpeciesLayers, SpeciesLayerController } from './speciesLayer';
 import { parseSpeciesLink } from './speciesMap';
 import {
   createPlaceSearch,
@@ -529,11 +525,7 @@ export function BirdMap() {
     });
 
     map.on('load', () => {
-      speciesControllerRef.current = addSpeciesLayers(
-        map,
-        activeLayerId === RootLayerIDs.FindSpecies ? 'visible' : 'none',
-        getCell
-      );
+      speciesControllerRef.current = addSpeciesLayers(map, getCell);
 
       // the two list layers need the birder's eBird export; everything else does not
       if (lifeData) {
@@ -756,15 +748,6 @@ export function BirdMap() {
           mapRef.current!.setLayoutProperty(layerId, 'visibility', visibility);
         }
       });
-    });
-    speciesLayerIds.forEach((layerId) => {
-      if (mapRef.current!.getLayer(layerId)) {
-        mapRef.current!.setLayoutProperty(
-          layerId,
-          'visibility',
-          activeLayerId === RootLayerIDs.FindSpecies ? 'visible' : 'none'
-        );
-      }
     });
   }, [activeLayerId, mapLoaded]);
 
@@ -1166,7 +1149,7 @@ export function BirdMap() {
           <LayerToggle
             id={RootLayerIDs.FindSpecies}
             label="Find a species"
-            helpText="Where a species is most reliably found: the share of birding outings in each 2 km square that report it, from eBird checklists. No upload needed."
+            helpText="Where a species is most reliably found: the share of birding outings at each hotspot that report it, from eBird checklists. No upload needed."
             checked={activeLayerId === RootLayerIDs.FindSpecies}
             onClick={handleClick}
           />

@@ -1,5 +1,6 @@
-// Map side of "Find a species": squares colored by how often outings there find the bird,
-// faded by how much evidence stands behind the number. See speciesMap.ts for the data.
+// Map side of "Find a species": eBird hotspots colored by how often outings there find the bird,
+// faded by how much evidence stands behind the number, and on request ("Likely areas") squares
+// colored the same way, which also count the outings away from any hotspot. See speciesMap.ts for the data.
 import mapboxgl, { GeoJSONSource, Map } from 'mapbox-gl';
 import { RootLayerIDs } from './constants';
 import { escapeHtml, hotspotUrl } from './map';
@@ -29,14 +30,9 @@ const HIGHLIGHT = `${SOURCE}.highlight`;
 const HOTSPOTS = `${SOURCE}.hotspots`;
 const PINS = `${SOURCE}.pins`;
 const PIN_LABELS = `${SOURCE}.pin-labels`;
-export const speciesLayerIds = [
-  FILL,
-  ABSENT,
-  OUTLINE,
-  HIGHLIGHT,
-  PINS,
-  PIN_LABELS,
-];
+const PIN_HIGHLIGHT = `${SOURCE}.pin-highlight`;
+const AREA_LAYERS = [FILL, ABSENT, OUTLINE, HIGHLIGHT];
+const PIN_LAYERS = [PINS, PIN_LABELS, PIN_HIGHLIGHT];
 const LABEL_ZOOM = 11; // hotspot names appear from here in
 // Once the pins carry names they say where to go, and the squares over them hide the
 // streets and parks. So the squares fade to a wash between these zooms. They stay
@@ -53,6 +49,15 @@ const supportOpacity = (factor: number): mapboxgl.Expression => [
   'some',
   SUPPORT_OPACITY.some * factor,
   SUPPORT_OPACITY.thin * factor,
+];
+const pinRadius = (factor: number): mapboxgl.Expression => [
+  'match',
+  ['get', 'support'],
+  'strong',
+  7 * factor,
+  'some',
+  5.5 * factor,
+  4 * factor,
 ];
 const fading = (full: number): mapboxgl.Expression => [
   'interpolate',
@@ -179,11 +184,11 @@ function blockPopupHtml(
  */
 export function addSpeciesLayers(
   map: Map,
-  visibility: 'visible' | 'none',
   getCell: (
     id: string
   ) => { cell: SpeciesCell; response: SpeciesCellsResponse } | undefined
 ) {
+  const visibility = 'none'; // until setSpeciesVisibility says what to show
   map.addSource(SOURCE, {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
@@ -267,7 +272,7 @@ export function addSpeciesLayers(
     },
     firstSymbol
   );
-  // Hotspot pins, from the zoom where the 2 km squares take over: which places in a square.
+  // Hotspot pins. From far out only the best of each crowd: see pinZooms.
   map.addSource(HOTSPOTS, {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
@@ -276,7 +281,7 @@ export function addSpeciesLayers(
     id: PINS,
     type: 'circle',
     source: HOTSPOTS,
-    minzoom: FINE_ZOOM,
+    filter: ['>=', ['zoom'], ['get', 'from']],
     layout: { visibility, 'circle-sort-key': ['-', 0, ['get', 'sort']] },
     paint: {
       'circle-color': [
@@ -286,13 +291,13 @@ export function addSpeciesLayers(
         ...FREQUENCY_STOPS.flat(),
       ],
       'circle-radius': [
-        'match',
-        ['get', 'support'],
-        'strong',
-        7,
-        'some',
-        5.5,
-        4,
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        5,
+        pinRadius(0.7),
+        FINE_ZOOM,
+        pinRadius(1),
       ],
       'circle-opacity': ['match', ['get', 'support'], 'thin', 0.6, 1],
       'circle-stroke-color': '#111827',
@@ -327,6 +332,20 @@ export function addSpeciesLayers(
     layout: { visibility },
     paint: { 'line-color': '#111827', 'line-width': 3 },
   });
+  // a ring round the hotspot pointed at in the list, also where its pin has given way
+  map.addLayer({
+    id: PIN_HIGHLIGHT,
+    type: 'circle',
+    source: HOTSPOTS,
+    filter: ['==', ['get', 'id'], ''],
+    layout: { visibility },
+    paint: {
+      'circle-radius': 10,
+      'circle-opacity': 0,
+      'circle-stroke-color': '#111827',
+      'circle-stroke-width': 3,
+    },
+  });
 
   // Hover shows the card; a click (or a tap, where there is no hover) pins it.
   const hover = new mapboxgl.Popup({
@@ -337,7 +356,12 @@ export function addSpeciesLayers(
   let pinned: mapboxgl.Popup | null = null;
   let hoveredId = '';
 
+  const shows = (layer: string) =>
+    !!map.getLayer(layer) &&
+    map.getLayoutProperty(layer, 'visibility') === 'visible';
+
   const cardFor = (e: mapboxgl.MapMouseEvent) => {
+    if (!shows(FILL)) return undefined;
     // a hit-test at the pointer: the fill layer (found) wins over the dashed outline
     const feature = map
       .queryRenderedFeatures(e.point, { layers: [FILL] })
@@ -356,8 +380,21 @@ export function addSpeciesLayers(
   };
 
   map.on('mousemove', (e) => {
-    if (!map.getLayer(FILL)) return;
-    if (map.getLayoutProperty(FILL, 'visibility') !== 'visible') return;
+    if (!shows(PINS)) return;
+    const onPin = pinAt(e, 2);
+    if (onPin) {
+      map.getCanvas().style.cursor = 'pointer';
+      const { hotspot, context } = onPin;
+      if (pinned || hotspot.id === hoveredId) return;
+      hoveredId = hotspot.id;
+      setSpeciesHighlight(map, null);
+      hover
+        .setLngLat([hotspot.lon, hotspot.lat])
+        .setOffset(10)
+        .setHTML(hotspotPopupHtml(hotspot, context.speciesName, context.period))
+        .addTo(map);
+      return;
+    }
     const hit = cardFor(e);
     map.getCanvas().style.cursor = hit ? 'pointer' : '';
     if (!hit) {
@@ -371,19 +408,20 @@ export function addSpeciesLayers(
       hoveredId = hit.id;
       hover
         .setLngLat(cellCenter(hit.cell, hit.response.cell_deg))
+        .setOffset(0)
         .setHTML(cellPopupHtml(hit.cell, hit.response))
         .addTo(map);
       setSpeciesHighlight(map, hit.id);
     }
   });
   // a pin sits on top of its square: a tap near one is about the hotspot
-  const pinAt = (e: mapboxgl.MapMouseEvent) => {
+  const pinAt = (e: mapboxgl.MapMouseEvent, reach: number) => {
     const context = pinContext.get(map);
-    if (!context || map.getZoom() < FINE_ZOOM) return undefined;
+    if (!context) return undefined;
     const feature = map.queryRenderedFeatures(
       [
-        [e.point.x - 9, e.point.y - 9],
-        [e.point.x + 9, e.point.y + 9],
+        [e.point.x - reach, e.point.y - reach],
+        [e.point.x + reach, e.point.y + reach],
       ],
       { layers: [PINS] }
     )[0];
@@ -392,27 +430,10 @@ export function addSpeciesLayers(
   };
 
   map.on('click', (e) => {
-    if (!map.getLayer(FILL)) return;
-    if (map.getLayoutProperty(FILL, 'visibility') !== 'visible') return;
-    const onPin = pinAt(e);
+    if (!shows(PINS)) return;
+    const onPin = pinAt(e, 9);
     if (onPin) {
-      hover.remove();
-      pinned?.remove();
-      setSpeciesHighlight(map, null);
-      const popup = new mapboxgl.Popup({ maxWidth: '280px', offset: 10 })
-        .setLngLat([onPin.hotspot.lon, onPin.hotspot.lat])
-        .setHTML(
-          hotspotPopupHtml(
-            onPin.hotspot,
-            onPin.context.speciesName,
-            onPin.context.period
-          )
-        )
-        .addTo(map);
-      popup.on('close', () => {
-        if (pinned === popup) pinned = null;
-      });
-      pinned = popup;
+      pinHotspot(onPin.hotspot, onPin.context);
       return;
     }
     const hit = cardFor(e);
@@ -431,6 +452,19 @@ export function addSpeciesLayers(
     pin(hit.cell, hit.response);
   });
 
+  const pinHotspot = (hotspot: SpeciesHotspot, context: PinContext) => {
+    hover.remove();
+    pinned?.remove();
+    setSpeciesHighlight(map, null);
+    const popup = new mapboxgl.Popup({ maxWidth: '280px', offset: 10 })
+      .setLngLat([hotspot.lon, hotspot.lat])
+      .setHTML(hotspotPopupHtml(hotspot, context.speciesName, context.period))
+      .addTo(map);
+    popup.on('close', () => {
+      if (pinned === popup) pinned = null;
+    });
+    pinned = popup;
+  };
   const pin = (cell: SpeciesCell, response: SpeciesCellsResponse) => {
     hover.remove();
     pinned?.remove();
@@ -473,6 +507,16 @@ export function addSpeciesLayers(
       });
       pin(cell, response);
     },
+    /** Fly to a hotspot and pin its card, as if it had been clicked. */
+    openHotspot(hotspot: SpeciesHotspot) {
+      map.flyTo({
+        center: [hotspot.lon, hotspot.lat],
+        zoom: Math.max(map.getZoom(), 12),
+        essential: true,
+      });
+      const context = pinContext.get(map);
+      if (context) pinHotspot(hotspot, context);
+    },
     /** Close any card: the data under it changed, or the layer was hidden. */
     clear,
   };
@@ -510,7 +554,34 @@ export function setSpeciesHotspots(
   });
 }
 
+/**
+ * What of this layer to show: nothing, the hotspots, or the squares. With the squares, pins wait
+ * for the zoom of the 2 km ones: the bigger squares are shaded relative to the best of them, so
+ * the same purple would mean two things at once.
+ */
+export function setSpeciesVisibility(
+  map: Map,
+  active: boolean,
+  areas: boolean
+) {
+  const set = (layers: string[], visible: boolean) =>
+    layers
+      .filter((id) => map.getLayer(id))
+      .forEach((id) =>
+        map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none')
+      );
+  set(AREA_LAYERS, active && areas);
+  set(PIN_LAYERS, active);
+  if (map.getLayer(PINS)) {
+    map.setLayerZoomRange(PINS, areas ? FINE_ZOOM : 0, 24);
+  }
+}
+
+/** Outline the square, or ring the hotspot, with this id. */
 export function setSpeciesHighlight(map: Map, id: string | null) {
+  if (map.getLayer(PIN_HIGHLIGHT)) {
+    map.setFilter(PIN_HIGHLIGHT, ['==', ['get', 'id'], id ?? '']);
+  }
   if (map.getLayer(HIGHLIGHT)) {
     map.setFilter(HIGHLIGHT, ['==', ['get', 'id'], id ?? '']);
   }

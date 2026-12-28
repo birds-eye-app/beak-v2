@@ -262,6 +262,9 @@ export type SpeciesHotspotsResponse = {
   hotspots: SpeciesHotspot[];
 };
 
+/** The most hotspots the backend sends for one request; past that, only the most reliable. */
+export const MAX_HOTSPOTS = 20_000;
+
 export const fetchSpeciesHotspots = (
   region: string,
   species: string,
@@ -334,11 +337,55 @@ export function placeTrail(place: SpeciesPlace): string {
   return parts.filter((part, i) => part && part !== parts[i - 1]).join(' · ');
 }
 
+/** From this zoom in, every hotspot has its pin. */
+export const ALL_PINS_ZOOM = 10;
+const PIN_SPACING_PX = 14;
+
+/**
+ * The zoom from which each hotspot is drawn. A common bird's hotspots would merge into one blob
+ * on a map of a whole state, so from further out a pin gives way to a better one closer than
+ * about its own width. `hotspots` come best first, and a pin once shown stays when zooming in.
+ */
+export function pinZooms(hotspots: SpeciesHotspot[]): number[] {
+  const zooms = hotspots.map(() => ALL_PINS_ZOOM);
+  // Web Mercator, as a share of the world's width
+  const points = hotspots.map((h) => {
+    const sin = Math.sin((h.lat * Math.PI) / 180);
+    return [
+      (h.lon + 180) / 360,
+      0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI),
+    ];
+  });
+  for (let zoom = 0; zoom < ALL_PINS_ZOOM; zoom++) {
+    const perPin = (512 * 2 ** zoom) / PIN_SPACING_PX;
+    const taken = new Map<string, [number, number][]>();
+    const place = (i: number, evenIfClose: boolean) => {
+      const x = points[i][0] * perPin;
+      const y = points[i][1] * perPin;
+      const [col, row] = [Math.floor(x), Math.floor(y)];
+      for (let c = col - 1; c <= col + 1 && !evenIfClose; c++) {
+        for (let r = row - 1; r <= row + 1; r++) {
+          const near = taken.get(`${c},${r}`) ?? [];
+          if (near.some(([a, b]) => Math.hypot(a - x, b - y) < 1)) return;
+        }
+      }
+      const key = `${col},${row}`;
+      taken.set(key, [...(taken.get(key) ?? []), [x, y]]);
+      zooms[i] = Math.min(zooms[i], zoom);
+    };
+    // those already shown from further out keep their place
+    zooms.forEach((z, i) => z < zoom && place(i, true));
+    zooms.forEach((z, i) => z > zoom && place(i, false));
+  }
+  return zooms;
+}
+
 /** Hotspots as points; the label is the name with the share of outings under it. */
 export function hotspotsToGeoJson(
   hotspots: SpeciesHotspot[]
 ): Feature<Geometry, GeoJsonProperties>[] {
-  return hotspots.map((h) => ({
+  const zooms = pinZooms(hotspots);
+  return hotspots.map((h, i) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
     properties: {
@@ -347,6 +394,7 @@ export function hotspotsToGeoJson(
       label: `${h.name}\n${formatPercent(h.frequency)}`,
       frequency: h.frequency,
       support: h.support,
+      from: zooms[i],
       // labels and dots of the most reliable hotspots win where they collide
       sort: -h.low,
     },
@@ -388,12 +436,14 @@ export const SUPPORT_LABEL: Record<Support, string> = {
  * Enough outings, but not enough different people behind them. The tier is the test, not the
  * displayed observer figure: that one is rounded, so 2.96 reads as 3.0 and still falls short.
  */
-function fewPeople(cell: SpeciesCell): boolean {
+function fewPeople(cell: Pick<SpeciesCell, 'support' | 'checklists'>): boolean {
   return cell.support !== 'strong' && cell.checklists >= 20;
 }
 
 /** The few words that follow a ranked square in the list when it is not fully trusted. */
-export function supportNote(cell: SpeciesCell): string {
+export function supportNote(
+  cell: Pick<SpeciesCell, 'support' | 'checklists'>
+): string {
   if (cell.support === 'strong') return '';
   return fewPeople(cell) ? 'mostly the same few people' : 'few outings';
 }
@@ -427,6 +477,22 @@ export function boundsContain(outer: Bounds, inner: Bounds): boolean {
   const width = (b: Bounds) => (b[2] >= b[0] ? b[2] - b[0] : b[2] - b[0] + 360);
   const from = (((inner[0] - outer[0]) % 360) + 360) % 360;
   return width(outer) >= 360 || from + width(inner) <= width(outer);
+}
+
+/** The hotspots inside `view`; all of them when there is no view. */
+export function hotspotsInView(
+  hotspots: SpeciesHotspot[],
+  view: Bounds | null
+): SpeciesHotspot[] {
+  if (!view) return hotspots;
+  const [west, south, east, north] = view;
+  return hotspots.filter(
+    ({ lat, lon }) =>
+      lat >= south &&
+      lat <= north &&
+      // the map can be scrolled past the date line, where its longitudes pass 180
+      [lon, lon + 360, lon - 360].some((x) => x >= west && x <= east)
+  );
 }
 
 /** The squares with their middle inside `view`; all of them when there is no view. */
@@ -597,6 +663,8 @@ export type SpeciesLink = {
   species: string | null;
   month: number;
   period: Period | 'auto';
+  /** the "Likely areas" squares are shown instead of just the hotspots */
+  areas: boolean;
 };
 
 /** Read ?species=purtod1&month=3&period=night&region=PR; anything malformed is ignored. */
@@ -612,6 +680,7 @@ export function parseSpeciesLink(search: string): SpeciesLink {
     species: species && /^[a-z0-9]{3,12}$/.test(species) ? species : null,
     month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
     period: period === 'day' || period === 'night' ? period : 'auto',
+    areas: q.get('areas') === '1',
   };
 }
 
@@ -623,6 +692,7 @@ export function buildSpeciesLink(link: SpeciesLink): string {
     q.set('species', link.species);
     if (link.month) q.set('month', String(link.month));
     if (link.period !== 'auto') q.set('period', link.period);
+    if (link.areas) q.set('areas', '1');
   }
   const s = q.toString();
   return s ? `?${s}` : '';
