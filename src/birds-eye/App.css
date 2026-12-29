@@ -38,6 +38,14 @@
   margin-left: 0;
 }
 
+/* On a wide screen its longest line must not stretch it over the map */
+@media only screen and (min-width: 769px) {
+  .topBar {
+    max-width: min(540px, calc(100vw - 360px));
+    box-sizing: border-box;
+  }
+}
+
 /* Full width topBar on mobile */
 @media only screen and (max-width: 768px) {
   .topBar {

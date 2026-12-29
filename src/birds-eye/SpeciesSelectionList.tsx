@@ -4,8 +4,11 @@ import { SpeciesFilter, VisibleSpeciesWithLocation } from './BirdMap';
 export const SpeciesSelectionList = ({
   visibleSpeciesWithLocation,
   onUpdateToCheckedCodes,
+  filter,
   tags,
 }: {
+  /** the filter the map is using, also when this list was closed in between */
+  filter: SpeciesFilter;
   /** what is worth knowing about a species (endemic, takes experience...), by code */
   tags?: Record<string, string>;
   visibleSpeciesWithLocation: VisibleSpeciesWithLocation;
@@ -26,8 +29,8 @@ export const SpeciesSelectionList = ({
   });
 
   const [preConfirmCheckedCodes, setPreConfirmCheckedCodes] =
-    useState<SpeciesFilter>('all');
-  const [checkedCodes, setCheckedCodes] = useState<SpeciesFilter>('all');
+    useState<SpeciesFilter>(filter);
+  const [checkedCodes, setCheckedCodes] = useState<SpeciesFilter>(filter);
   const updateCode = (code: string) => {
     if (checkedCodes === 'all') {
       // if it's currently all codes, we now want to remove this code

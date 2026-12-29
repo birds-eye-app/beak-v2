@@ -16,6 +16,19 @@ export function escapeHtml(text: unknown): string {
   );
 }
 
+/**
+ * "2024-03-03" (an export) or "2026-12-16 07:45" (eBird's recent sightings) as "Mar 03, 2024".
+ * Only the day is read: a bare date is midnight UTC to `new Date`, the day before in the Americas.
+ */
+export function localDay(date: string): string {
+  const [year, month, day] = date.slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  });
+}
+
 export const hotspotUrl = (locationId: unknown) =>
   `https://ebird.org/hotspot/${encodeURIComponent(String(locationId ?? ''))}/`;
 
@@ -456,12 +469,7 @@ export function addSourceAndLayer(
             return new Date(b.date).getTime() - new Date(a.date).getTime();
           })
           .forEach((lifer: Lifer) => {
-            const date = new Date(lifer.date);
-            const localeDate = date.toLocaleDateString(undefined, {
-              year: 'numeric',
-              month: 'short',
-              day: '2-digit',
-            });
+            const localeDate = localDay(lifer.date);
 
             html.push(
               `<div>${localeDate} - ${escapeHtml(lifer.common_name)} </div>`

@@ -67,6 +67,7 @@ import {
   LifeData,
   lifersByLocation,
   ListKind,
+  listDay,
   listLabel,
   ListScope,
   loadLifeData,
@@ -362,6 +363,9 @@ function filterResponseToSpecies(
 
 export type SpeciesFilter = 'all' | 'none' | string[];
 
+const COULD_NOT_LOAD =
+  'Could not load the birds here. Move the map to try again.';
+
 /** Further out than this, the busiest hotspots in view say little about any one place. */
 const LIKELY_MIN_ZOOM = 7;
 
@@ -426,6 +430,8 @@ export function BirdMap() {
   // Targets come two ways: what was reported lately, or what is usually found in a month
   const [likelyMode, setLikelyMode] = useState(Boolean(viewLink.likely));
   const [likely, setLikely] = useState<LikelyResponse | null>(null);
+  // the last request for targets, of either kind, got no answer
+  const [targetsFailed, setTargetsFailed] = useState(false);
   const [chosenBird, setChosenBird] = useState<string | undefined>();
   const [openHotspot, setOpenHotspot] = useState<
     { hotspot: HotspotRef; month: number } | undefined
@@ -480,8 +486,19 @@ export function BirdMap() {
   const showsLikely =
     activeLayerId === RootLayerIDs.NewLifers && likelyMode && hasBirdLists;
   const needed = useMemo(
-    () => (lifeData ? needs(lifeData, listKind, listScope) : undefined),
-    [lifeData, listKind, listScope]
+    () =>
+      lifeData
+        ? needs(
+            lifeData,
+            listKind,
+            listScope,
+            // only the month list belongs to a month: today and this year stay what they are
+            listKind === 'month' && showsLikely
+              ? listDay(selectedMonth)
+              : new Date()
+          )
+        : undefined,
+    [lifeData, listKind, listScope, showsLikely, selectedMonth]
   );
   const likelyHere = useMemo(
     () =>
@@ -490,6 +507,16 @@ export function BirdMap() {
         : { birds: [], stops: [] },
     [likely, needed]
   );
+  // a bird chosen in another place or month may not be among the ones here: then all are shown,
+  // on the map as in the list
+  const shownBird = likelyHere.birds.some((b) => b.species.code === chosenBird)
+    ? chosenBird
+    : undefined;
+  const kindLabel = (kind: ListKind) =>
+    listLabel(
+      kind,
+      kind === 'month' && showsLikely ? listDay(selectedMonth) : new Date()
+    );
   const openHotspotRef = useRef<(id: string) => void>(() => undefined);
   openHotspotRef.current = (id) => {
     const hotspot = likely?.hotspots.find((h) => h.id === id);
@@ -828,10 +855,16 @@ export function BirdMap() {
       Math.min(90, view.getNorth()),
     ];
     fetchLikely(bounds, selectedMonth)
-      .then((data) => !stale && setLikely(data))
+      .then((data) => {
+        if (stale) return;
+        setLikely(data);
+        setTargetsFailed(false);
+      })
       .catch((error) => {
         console.error('Fetch error:', error);
-        if (!stale) setLikely(null);
+        if (stale) return;
+        setLikely(null);
+        setTargetsFailed(true);
       })
       .finally(() => {
         if (!stale) setShowLoading(false);
@@ -850,8 +883,8 @@ export function BirdMap() {
   ]);
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
-    setLikelyData(mapRef.current, likelyToGeoJson(likelyHere, chosenBird));
-  }, [mapLoaded, likelyHere, chosenBird]);
+    setLikelyData(mapRef.current, likelyToGeoJson(likelyHere, shownBird));
+  }, [mapLoaded, likelyHere, shownBird]);
 
   // The same marks for the realtime targets, as birds are where the map is looking
   const [speciesTags, setSpeciesTags] = useState<Record<string, string>>({});
@@ -1050,7 +1083,9 @@ export function BirdMap() {
       listScope
     )
       .then((data) => {
-        if (!data || stale) return;
+        if (stale) return;
+        setTargetsFailed(!data);
+        if (!data) return;
         setTargets(data);
         const lifersSource = mapRef.current?.getSource(
           RootLayerIDs.NewLifers
@@ -1091,6 +1126,7 @@ export function BirdMap() {
     )
       return;
 
+    let stale = false; // a slow answer for another month or place must not replace this one
     setShowLoading(true);
     const radiusKm = hotspotRadiusKm(debouncedZoom);
 
@@ -1101,6 +1137,7 @@ export function BirdMap() {
       selectedMonth
     )
       .then((data) => {
+        if (stale) return;
         const features = hotspotsToGeoJson(data);
         // the two hotspot layers are different views of the same data
         for (const layerId of [
@@ -1114,8 +1151,11 @@ export function BirdMap() {
         }
       })
       .finally(() => {
-        setShowLoading(false);
+        if (!stale) setShowLoading(false);
       });
+    return () => {
+      stale = true;
+    };
   }, [
     debouncedCenter.lat,
     debouncedCenter.lng,
@@ -1428,7 +1468,7 @@ export function BirdMap() {
               >
                 {LIST_KINDS.map((kind) => (
                   <option key={kind} value={kind}>
-                    {listLabel(kind)}
+                    {kindLabel(kind)}
                   </option>
                 ))}
               </select>
@@ -1471,10 +1511,14 @@ export function BirdMap() {
               {showsLikely
                 ? zoom < LIKELY_MIN_ZOOM
                   ? 'Zoom in to see which birds are likely.'
-                  : 'Circles: new birds to expect on an average outing.'
+                  : targetsFailed
+                    ? COULD_NOT_LOAD
+                    : 'Circles: new birds to expect on an average outing.'
                 : zoom < 6
                   ? 'Zoom in to see recent sightings.'
-                  : 'Reported in the last 2 weeks within 50 km.'}
+                  : targetsFailed
+                    ? COULD_NOT_LOAD
+                    : 'Last 2 weeks within 50 km, or 30 days elsewhere in the state.'}
             </span>
           </div>
         )}
@@ -1500,7 +1544,7 @@ export function BirdMap() {
           targets={likelyHere}
           month={likely.month}
           capped={likely.capped}
-          chosen={chosenBird}
+          chosen={shownBird}
           onChoose={setChosenBird}
           onOpen={(hotspot) =>
             setOpenHotspot({ hotspot, month: selectedMonth })
@@ -1513,14 +1557,17 @@ export function BirdMap() {
           hotspot={openHotspot.hotspot}
           month={openHotspot.month}
           needed={needed}
-          needLabel={`${listLabel(listKind).toLowerCase()}, ${SCOPE_LABELS[listScope].toLowerCase()}`}
+          needLabel={`${kindLabel(listKind).toLowerCase()}, ${SCOPE_LABELS[listScope].toLowerCase()}`}
           onClose={() => setOpenHotspot(undefined)}
         />
       )}
       {activeLayerId === RootLayerIDs.NewLifers &&
         !showsLikely &&
-        Object.keys(visibleSpeciesWithLocation).length > 0 && (
+        // a filter that leaves nothing in view still needs its Reset button
+        (Object.keys(visibleSpeciesWithLocation).length > 0 ||
+          speciesFilter !== 'all') && (
           <SpeciesSelectionList
+            filter={speciesFilter}
             tags={speciesTags}
             visibleSpeciesWithLocation={visibleSpeciesWithLocation}
             onUpdateToCheckedCodes={(checkedCodes) => {

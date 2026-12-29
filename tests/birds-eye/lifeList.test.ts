@@ -7,6 +7,7 @@ import {
   isoDate,
   lifersByLocation,
   outdatedSpecies,
+  listDay,
   listLabel,
   parseExport,
   speciesOf,
@@ -255,5 +256,19 @@ describe('targets', () => {
     expect(
       Object.keys(targetsFrom([personal], data, 'life', 'world', TODAY))
     ).toEqual(['L10']);
+  });
+});
+
+describe('listDay', () => {
+  const today = new Date(2026, 11, 29);
+  it('is today for this month, or for no month', () => {
+    expect(listDay(12, today)).toBe(today);
+    expect(listDay(0, today)).toBe(today);
+  });
+  it('is in the month being planned for otherwise', () => {
+    expect(listDay(5, today).getMonth()).toBe(4);
+    expect(listLabel('month', listDay(5, today))).toBe(
+      'Month list (May, all years)'
+    );
   });
 });
