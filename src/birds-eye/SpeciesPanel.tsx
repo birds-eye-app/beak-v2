@@ -9,15 +9,18 @@ import {
   cellLabel,
   darkestShare,
   endemicSentence,
-  endemicTag,
+  dataEnd,
+  experienceSentence,
   formatPercent,
   hotspotsInView,
+  hotspotWarnings,
   keyPercent,
   MAX_HOTSPOTS,
   FREQUENCY_STOPS,
   Period,
   placesInView,
   placeTrail,
+  raritySentence,
   regionPlaces,
   SpeciesArea,
   SpeciesCell,
@@ -27,6 +30,7 @@ import {
   SpeciesMapRegion,
   SpeciesOption,
   SpeciesPlace,
+  speciesTag,
   SUPPORT_LABEL,
   SUPPORT_OPACITY,
   supportNote,
@@ -84,6 +88,9 @@ type ListedPlace = {
   id: string;
   name: string;
   detail: string;
+  /** how often newcomers and experienced or guided birders find it there */
+  split?: string;
+  warnings?: string[];
   open: () => void;
 };
 
@@ -150,11 +157,14 @@ function Legend({
   areas,
   squares,
   capped,
+  old,
 }: {
   darkest: number;
   areas: boolean;
   squares: boolean;
   capped: boolean;
+  /** some hotspots only have old reports */
+  old: boolean;
 }) {
   const gradient = `linear-gradient(to right, ${FREQUENCY_STOPS.map(
     ([stop, color]) => `${color} ${stop * 100}%`
@@ -198,6 +208,14 @@ function Legend({
             Well surveyed, never found
           </span>
         )}
+        {!squares && old && (
+          <span className="species-legend-key">
+            <span className="species-legend-chip pin old">
+              <span />
+            </span>
+            Only older reports
+          </span>
+        )}
       </div>
     </div>
   );
@@ -235,11 +253,20 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
         cautious end of the estimate, so 6 for 6 does not beat 480 of 600.
       </p>
       <p>
+        🔭 marks a bird that experienced birders, or people out with one, find
+        far more often than newcomers on their own at the same hotspots in the
+        same month. It only shows when that gap is large and too consistent to
+        be chance. The two figures at a hotspot are estimates. 🦄 marks a bird
+        recorded here in only one or two of the years covered. ⚠ marks a
+        hotspot whose reports are old, or mostly one person’s.
+      </p>
+      <p>
         Owls and nightjars are mapped from outings that started after 6 pm. A
         month shows the three months around it. Sensitive species whose
         locations eBird withholds
         {region.code === 'PR' ? ' (here, the Puerto Rican Amazon)' : ''} cannot
-        be mapped, and data ends with the {region.release.slice(3)} release.
+        be mapped. The data ends in {dataEnd(region.release)}, so anything newer
+        is not here: check eBird for recent sightings.
       </p>
       <p className="species-citation">
         Data: eBird Basic Dataset, Cornell Lab of Ornithology.
@@ -324,15 +351,12 @@ export function SpeciesPicker({
             <span className="species-option">
               <span>
                 {o.name}
-                {o.endemic && (
-                  <span className="species-option-tag">
-                    {endemicTag(o.endemic)}
-                  </span>
+                {speciesTag(o) && (
+                  <span className="species-option-tag">{speciesTag(o)}</span>
                 )}
               </span>
               <span className="species-option-share">
                 {formatPercent(o.frequency)}
-                {o.period === 'night' ? ' 🌙' : ''}
               </span>
             </span>
           </li>
@@ -408,6 +432,14 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
     id: hotspot.id,
     name: hotspot.name,
     detail: outingsDetail(hotspot),
+    split:
+      hotspot.by_experience &&
+      `New here about ${formatPercent(hotspot.by_experience.new)} · 🔭 about ${formatPercent(hotspot.by_experience.experienced)}`,
+    warnings: hotspotWarnings(
+      hotspot,
+      props.hotspots?.month ?? month,
+      region.release
+    ),
     open: () => props.onClickHotspot(hotspot),
   });
   // the best places of the whole region (or of the part in view), and how many there are
@@ -583,17 +615,20 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
               className="species-detail"
               style={{ opacity: props.loading ? 0.5 : 1 }}
             >
-              {endemicSentence(
-                data.species.endemic ?? selected.endemic,
-                props.index.regions
-              ) && (
-                <p className="species-endemic">
-                  {endemicSentence(
-                    data.species.endemic ?? selected.endemic,
-                    props.index.regions
-                  )}
-                </p>
-              )}
+              {[
+                endemicSentence(
+                  data.species.endemic ?? selected.endemic,
+                  props.index.regions
+                ),
+                experienceSentence(selected.experience),
+                raritySentence(selected.rarity, region.release),
+              ]
+                .filter(Boolean)
+                .map((text) => (
+                  <p key={text} className="species-endemic">
+                    {text}
+                  </p>
+                ))}
               <p className="species-summary">
                 <strong>{formatPercent(data.totals.frequency)}</strong> of{' '}
                 {data.period === 'night' ? 'after-dark ' : ''}outings in{' '}
@@ -688,6 +723,16 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                             <span className="species-list-detail">
                               {place.detail}
                             </span>
+                            {place.split && (
+                              <span className="species-list-split">
+                                {place.split}
+                              </span>
+                            )}
+                            {place.warnings?.map((text) => (
+                              <span key={text} className="species-list-warning">
+                                ⚠ {text}
+                              </span>
+                            ))}
                           </span>
                         </button>
                       </li>
@@ -714,6 +759,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
               areas={areas}
               squares={props.squares}
               capped={capped && props.drawnHotspots === props.hotspots}
+              old={!!props.drawnHotspots?.hotspots.some((h) => h.old)}
             />
             <button type="button" className="species-share" onClick={copyLink}>
               {copied ? 'Link copied' : '🔗 Copy link to this map'}

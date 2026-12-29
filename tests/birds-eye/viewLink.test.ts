@@ -23,6 +23,18 @@ describe('links to a view', () => {
     });
   });
 
+  it('round-trips likely targets with their month', () => {
+    const search = buildViewLink({
+      view: RootLayerIDs.NewLifers,
+      list: 'life',
+      scope: 'state',
+      likely: true,
+      month: 5,
+    });
+    expect(search).toBe('?view=targets&scope=state&when=likely&month=5');
+    expect(parseViewLink(search)).toMatchObject({ likely: true, month: 5 });
+  });
+
   it('leaves defaults out and keeps the month for hotspot views', () => {
     expect(
       buildViewLink({

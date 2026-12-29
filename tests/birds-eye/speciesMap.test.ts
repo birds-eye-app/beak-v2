@@ -10,10 +10,12 @@ import {
   darkestShare,
   Endemism,
   endemicSentence,
-  endemicTag,
+  dataEnd,
+  experienceSentence,
   formatPercent,
   hotspotsInView,
   hotspotsToGeoJson,
+  hotspotWarnings,
   keyPercent,
   foundBounds,
   parseSpeciesLink,
@@ -23,12 +25,14 @@ import {
   placeReachKm,
   placesInView,
   placeTrail,
+  raritySentence,
   regionPlaces,
   scaleForZoom,
   squaresShown,
   SpeciesCell,
   SpeciesCellsResponse,
   SpeciesHotspot,
+  speciesTag,
   supportNote,
   supportReason,
   wrapBounds,
@@ -277,13 +281,45 @@ describe('endemic markers', () => {
 
   it('tags a species in the list', () => {
     expect(
-      endemicTag(e({ level: 'endemic', place: 'MX', range: 'tiny' }))
-    ).toBe('★ endemic · tiny range');
-    expect(endemicTag(e({ level: 'near', place: 'MX' }))).toBe(
-      '☆ near-endemic'
+      speciesTag({
+        period: 'day',
+        endemic: e({ level: 'endemic', place: 'MX', range: 'tiny' }),
+      })
+    ).toBe('★ Mexico endemic · 💎 tiny range');
+    expect(
+      speciesTag({
+        period: 'night',
+        endemic: e({ level: 'near', place: 'MX' }),
+      })
+    ).toBe('☆ Mexico near-endemic · 🌙 after dark');
+    expect(
+      speciesTag({
+        period: 'day',
+        experience: { ratio: 2.9, place: 'US-NY' },
+        rarity: { years: [2020], of: 8, first_year: 2019, place: 'US-NY' },
+      })
+    ).toBe('🔭 takes experience or a guide · 🦄 hardly ever reported');
+    // tables from before these existed
+    expect(speciesTag({ period: 'day', endemic: null })).toBe('');
+  });
+
+  it('says what the icons mean, and where the data ends', () => {
+    expect(dataEnd('relJul-2026')).toBe('July 2026');
+    expect(dataEnd('something else')).toBe('something else');
+    const place = { place: 'US-NY', place_name: 'New York' };
+    expect(experienceSentence({ ratio: 2.9, ...place })).toContain(
+      'in New York, birders who have either find it about 2.9 times as often'
     );
-    expect(endemicTag(e({ range: 'small' }))).toBe('small range');
-    expect(endemicTag(null)).toBe('');
+    expect(
+      raritySentence(
+        { years: [2020, 2024], of: 8, first_year: 2019, ...place },
+        'relJul-2026'
+      )
+    ).toBe(
+      '🦄 Hardly ever reported in New York: only in 2020 and 2024 (eBird data from 2019 to July 2026).'
+    );
+    expect(experienceSentence(null)).toBe('');
+    expect(raritySentence(undefined, 'relJul-2026')).toBe('');
   });
 
   it('names the place and says what the range means', () => {
@@ -297,14 +333,14 @@ describe('endemic markers', () => {
         e({ level: 'endemic', place: 'MX', range: 'tiny', range_cells: 2 })
       )
     ).toBe(
-      '★ Found only in Mexico. Tiny range: nearly all its records anywhere are in 2 areas about 27 km across.'
+      '★ Found only in Mexico. 💎 Tiny range: nearly all its records anywhere are in 2 areas about 27 km across.'
     );
     expect(
       endemicSentence(e({ level: 'near', place: 'MX', country_share: 0.942 }))
     ).toBe('☆ Almost only in Mexico: 94% of its records worldwide.');
     // astride a border: a tiny range, endemic to neither side
     expect(endemicSentence(e({ range: 'tiny', range_cells: 5 }))).toBe(
-      'Tiny range: nearly all its records anywhere are in 5 areas about 27 km across.'
+      '💎 Tiny range: nearly all its records anywhere are in 5 areas about 27 km across.'
     );
   });
 });
@@ -337,13 +373,70 @@ describe('hotspot pins', () => {
   });
 
   it('describes a hotspot with its own numbers and a link to eBird', () => {
-    const html = hotspotPopupHtml(hotspot, 'Puerto Rican Woodpecker', 'day');
+    const about = {
+      speciesName: 'Puerto Rican Woodpecker',
+      period: 'day',
+      month: 1,
+      release: 'relJul-2026',
+    };
+    const html = hotspotPopupHtml(hotspot, about);
     expect(html).toContain('Bosque &lt;Estatal&gt;');
     expect(html).toContain(
       '<strong>87%</strong> of outings here found Puerto Rican Woodpecker (33 of 38 outings).'
     );
     expect(html).toContain('38 outings by 21 observers.');
     expect(html).toContain('L123');
+    expect(html).toContain('Likely range');
+    expect(html).not.toContain('⚠');
+
+    const split = hotspotPopupHtml(
+      {
+        ...hotspot,
+        one_birder: 20,
+        by_experience: { new: 0.031, experienced: 0.17 },
+      },
+      about
+    );
+    expect(split).toContain('⚠ One birder made 20 of the 33 reports.');
+    expect(split).toContain('<dd>about 3%</dd>');
+    expect(split).toContain('<dd>about 17%</dd>');
+    expect(split).not.toContain('Likely range');
+  });
+
+  it('gives an old report with the date the data ends', () => {
+    const old = {
+      found: 105,
+      old: { last: '2022–23', checklists_since: 146, seasons_since: 3 },
+    };
+    expect(hotspotWarnings(old, 12, 'relJul-2026')).toEqual([
+      'Last reported here in Nov–Jan 2022–23. None on the next 146 Nov–Jan outings, in data up to July 2026.',
+    ]);
+    expect(
+      hotspotWarnings(
+        { ...old, old: { ...old.old, last: '2023' } },
+        0,
+        'relJul-2026'
+      )[0]
+    ).toContain('Last reported here in 2023. None on the next 146 outings,');
+    expect(hotspotWarnings({ found: 7, one_birder: 7 }, 1, '')).toEqual([
+      'One birder made all 7 reports.',
+    ]);
+    expect(hotspotWarnings({ found: 7 }, 1, '')).toEqual([]);
+  });
+
+  it('draws a hotspot with only old reports below the others', () => {
+    const [best, old] = hotspotsToGeoJson([
+      { ...hotspot, low: 0.1 },
+      {
+        ...hotspot,
+        old: { last: '2021', checklists_since: 90, seasons_since: 4 },
+      },
+    ]).map((f) => f.properties!);
+    expect(best.old).toBe(false);
+    expect(old.old).toBe(true);
+    expect(old.label).toMatch(/\nolder reports$/);
+    expect(best.label).toMatch(/%$/);
+    expect(best.sort).toBeLessThan(old.sort);
   });
 
   it('gives way to a better pin close by until zoomed in', () => {
@@ -427,9 +520,12 @@ describe('shareable links', () => {
       '?region=PR&species=purtod1&month=3&period=night'
     );
     expect(parseSpeciesLink(buildSpeciesLink(link))).toEqual(link);
-    expect(buildSpeciesLink({ ...link, month: 0, period: 'auto' })).toBe(
-      '?region=PR&species=purtod1'
+    // all year is said, since a link without a month opens on the current one
+    const allYear = { ...link, month: 0, period: 'auto' as const };
+    expect(buildSpeciesLink(allYear)).toBe(
+      '?region=PR&species=purtod1&month=all'
     );
+    expect(parseSpeciesLink(buildSpeciesLink(allYear))).toEqual(allYear);
     expect(buildSpeciesLink({ ...link, species: null })).toBe('');
     const areas = buildSpeciesLink({ ...link, areas: true });
     expect(areas).toContain('&areas=1');
@@ -448,20 +544,31 @@ describe('shareable links', () => {
     expect(parseSpeciesLink('?region=US-new-york').region).toBeNull();
   });
 
+  it('opens on the current month when there is none in the link', () => {
+    const today = new Date(2026, 11, 28);
+    expect(parseSpeciesLink('?region=PR', today).month).toBe(12);
+    expect(parseSpeciesLink('?region=PR&month=4', today).month).toBe(4);
+    expect(parseSpeciesLink('?region=PR&month=all', today).month).toBe(0);
+  });
+
   it('ignores anything malformed', () => {
+    const today = new Date(2026, 4, 1);
     expect(
-      parseSpeciesLink('?region=pr&species=<script>&month=13&period=dusk')
+      parseSpeciesLink(
+        '?region=pr&species=<script>&month=13&period=dusk',
+        today
+      )
     ).toEqual({
       region: null,
       species: null,
-      month: 0,
+      month: 5,
       period: 'auto',
       areas: false,
     });
-    expect(parseSpeciesLink('')).toEqual({
+    expect(parseSpeciesLink('', today)).toEqual({
       region: null,
       species: null,
-      month: 0,
+      month: 5,
       period: 'auto',
       areas: false,
     });
