@@ -21,6 +21,7 @@ import {
   fetchSpeciesMapMeta,
   fetchSpeciesOptions,
   fetchSpeciesPlace,
+  monthWindow,
   parseSpeciesLink,
   speciesTag,
 } from './speciesMap';
@@ -34,13 +35,10 @@ import { MapStart, useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
   fetchCurrentSpecies,
-  fetchPopularHotspots,
-  hotspotsToGeoJson,
   Lifer,
   lifersToGeoJson,
   LocationByLiferResponse,
   nearbyObservationsToGeoJson,
-  PopularHotspot,
   Species,
 } from './api';
 import {
@@ -59,6 +57,18 @@ import {
   likelyToGeoJson,
   needs,
 } from './likely';
+import {
+  busiestToGeoJson,
+  BusiestResponse,
+  BusyHotspot,
+  fetchBusiest,
+  HOTSPOT_LAYERS,
+  HOTSPOT_STYLES,
+  HotspotLayer,
+  hotspotSummary,
+  isHotspotLayer,
+  rankHotspots,
+} from './busiest';
 import { addLikelyLayer, setLikelyData, showLikelyLayer } from './likelyLayer';
 import { LikelyPanel } from './LikelyPanel';
 import { HotspotBirdsDialog, HotspotRef } from './HotspotBirdsDialog';
@@ -239,47 +249,51 @@ const MonthSelector = ({
   );
 };
 
+const LISTED_HOTSPOTS = 20;
+
 const HotspotsList = ({
-  visibleHotspots,
-  activeLayerId,
+  hotspots,
+  month,
+  capped,
+  layer,
   onHotspotClick,
   onHotspotHover,
   hoveredHotspotId,
 }: {
-  visibleHotspots: PopularHotspot[];
-  activeLayerId: RootLayerIDs;
-  onHotspotClick?: (hotspot: PopularHotspot) => void;
-  onHotspotHover?: (hotspot: PopularHotspot | null) => void;
+  /** the hotspots in view */
+  hotspots: BusyHotspot[];
+  month: number;
+  capped: boolean;
+  layer: HotspotLayer;
+  onHotspotClick?: (hotspot: BusyHotspot) => void;
+  onHotspotHover?: (hotspot: BusyHotspot | null) => void;
   hoveredHotspotId?: string | null;
 }) => {
-  const topHotspots = [...visibleHotspots]
-    .sort((a, b) =>
-      activeLayerId === RootLayerIDs.LikelyCommonSpecies
-        ? (b.likely_common_and_uncommon_species_count || 0) -
-          (a.likely_common_and_uncommon_species_count || 0)
-        : b.avg_weekly_checklists - a.avg_weekly_checklists
-    )
-    .slice(0, 20);
-
-  if (topHotspots.length === 0) {
+  if (hotspots.length === 0) {
     return null;
   }
-
-  const isLikelySpeciesLayer =
-    activeLayerId === RootLayerIDs.LikelyCommonSpecies;
+  const topHotspots = rankHotspots(hotspots, layer).slice(0, LISTED_HOTSPOTS);
+  const isDiversity = layer === RootLayerIDs.LikelyCommonSpecies;
 
   return (
     <div className="right-species-bar">
       <h3>
-        {isLikelySpeciesLayer ? 'Top Species Diversity' : 'Top Hotspots'} (
-        {topHotspots.length})
+        {isDiversity ? 'Species diversity' : 'Popular hotspots'} in{' '}
+        {monthWindow(month)}
       </h3>
+      <p className="hotspots-note">
+        {capped
+          ? `The ${hotspots.length.toLocaleString()} most birded hotspots in view.`
+          : `${hotspots.length.toLocaleString()} ${hotspots.length === 1 ? 'hotspot' : 'hotspots'} in view.`}
+        {isDiversity &&
+          ' Common species: on at least 1 in 20 outings. Faint: under 20 outings.'}
+      </p>
       <div className="checkbox-scroll-list">
         {topHotspots.map((hotspot, index) => {
-          const isHovered = hoveredHotspotId === hotspot.locality_id;
+          const isHovered = hoveredHotspotId === hotspot.id;
           return (
             <div
-              key={hotspot.locality_id}
+              key={hotspot.id}
               onClick={() => onHotspotClick?.(hotspot)}
               onMouseEnter={() => onHotspotHover?.(hotspot)}
               onMouseLeave={() => onHotspotHover?.(null)}
@@ -322,12 +336,10 @@ const HotspotsList = ({
                     fontWeight: 'bold',
                   }}
                 >
-                  {hotspot.locality_name}
+                  {hotspot.name}
                 </div>
                 <div style={{ fontSize: '11px', opacity: 0.8 }}>
-                  {isLikelySpeciesLayer
-                    ? `${hotspot.likely_common_and_uncommon_species_count || 0} likely species (±${(hotspot.likely_common_species_std_error || 0).toFixed(1)})`
-                    : `${Math.round(hotspot.avg_weekly_checklists)} weekly checklists`}
+                  {hotspotSummary(hotspot, layer)}
                 </div>
               </div>
             </div>
@@ -370,8 +382,26 @@ const COULD_NOT_LOAD =
 const LIKELY_MIN_ZOOM = 7;
 
 /** How far out to ask for hotspots: roughly what the viewport shows at this zoom. */
-const hotspotRadiusKm = (zoom: number) =>
-  Math.max(10, Math.min(1000, 200 / Math.pow(2, zoom - 8)));
+/** What the map shows, as the backend takes it: west above east when it crosses the date line. */
+function boundsInView(map: Map): Bounds | undefined {
+  const view = map.getBounds();
+  if (!view) return undefined;
+  const latitudes = [
+    Math.max(-90, view.getSouth()),
+    Math.min(90, view.getNorth()),
+  ];
+  // zoomed out past the whole world, the two edges would wrap to anywhere
+  if (view.getEast() - view.getWest() >= 360) {
+    return [-180, latitudes[0], 180, latitudes[1]];
+  }
+  const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
+  return [
+    wrap(view.getWest()),
+    latitudes[0],
+    wrap(view.getEast()),
+    latitudes[1],
+  ];
+}
 
 export function BirdMap() {
   const mapRef = useRef<Map | undefined>(undefined);
@@ -465,8 +495,7 @@ export function BirdMap() {
   const [selectedMonth, setSelectedMonth] = useState(
     viewLink.month || new Date().getMonth() + 1
   );
-  const [visibleHotspots, setVisibleHotspots] = useState<PopularHotspot[]>([]);
-  const [debouncedVisibleHotspots] = useDebounce(visibleHotspots, 50);
+  const [busiest, setBusiest] = useState<BusiestResponse | null>(null);
   const [hoveredHotspotId, setHoveredHotspotId] = useState<string | null>(null);
   const mapboxToken = useMapboxToken();
   const speciesControllerRef = useRef<SpeciesLayerController | undefined>(
@@ -578,8 +607,6 @@ export function BirdMap() {
     // the state must match the new map, which may have opened somewhere else than the last one
     setCenter(initialCenter);
     setZoom(initialZoom);
-    // set by the cleanup below: fetches that resolve after the map is gone must not touch it
-    let removed = false;
 
     // Add location search control to custom container
     const geocoder = new MapboxGeocoder({
@@ -626,27 +653,15 @@ export function BirdMap() {
         );
       }
 
-      fetchPopularHotspots(
-        initialCenter.lat,
-        initialCenter.lng,
-        hotspotRadiusKm(map.getZoom()),
-        selectedMonth
-      ).then((data) => {
-        if (removed) return;
-        const features = hotspotsToGeoJson(data);
-        // the two hotspot layers are different views of the same data
-        for (const layerId of [
-          RootLayerIDs.PopularHotspots,
-          RootLayerIDs.LikelyCommonSpecies,
-        ]) {
-          addSourceAndLayer(
-            map,
-            layerId,
-            features,
-            activeLayerId === layerId ? 'visible' : 'none'
-          );
-        }
-      });
+      // the two hotspot layers are different views of the same data, fetched once it is wanted
+      for (const layerId of HOTSPOT_LAYERS) {
+        addSourceAndLayer(
+          map,
+          layerId,
+          [],
+          activeLayerId === layerId ? 'visible' : 'none'
+        );
+      }
 
       setMapLoaded(true);
     });
@@ -659,7 +674,6 @@ export function BirdMap() {
     });
 
     return () => {
-      removed = true;
       setMapLoaded(false);
       mapRef.current = undefined;
       speciesControllerRef.current = undefined;
@@ -673,52 +687,6 @@ export function BirdMap() {
     const map = mapRef.current;
     const markers: { [key: string]: Marker } = {};
     const markersOnScreen: { [key: string]: { [key: string]: Marker } } = {};
-
-    const updateVisibleHotspots = () => {
-      // Update visible hotspots for both PopularHotspots and LikelyCommonSpecies layers
-      if (
-        activeLayerId !== RootLayerIDs.PopularHotspots &&
-        activeLayerId !== RootLayerIDs.LikelyCommonSpecies
-      )
-        return;
-
-      const source = mapRef.current?.getSource(activeLayerId) as GeoJSONSource;
-      if (!source) return;
-
-      const renderedFeatures =
-        mapRef.current!.querySourceFeatures(activeLayerId);
-
-      const hotspotMap: { [key: string]: PopularHotspot } = {};
-      renderedFeatures?.forEach((feature) => {
-        if (!feature.properties) return;
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const coords = (feature.geometry as any)?.coordinates;
-        const locationId = feature.properties.location_id || '';
-
-        // Skip if we already have this hotspot (deduplicate)
-        if (hotspotMap[locationId]) return;
-
-        const hotspot: PopularHotspot = {
-          locality_id: locationId,
-          locality_name: feature.properties.title || 'Unknown Hotspot',
-          latitude: coords?.[1] || 0,
-          longitude: coords?.[0] || 0,
-          avg_weekly_checklists:
-            feature.properties.avg_weekly_checklists ||
-            feature.properties.checklist_count ||
-            0,
-          likely_common_and_uncommon_species_count:
-            feature.properties.likely_common_and_uncommon_species_count || 0,
-          likely_common_species_std_error:
-            feature.properties.likely_common_species_std_error || 0,
-        };
-
-        hotspotMap[locationId] = hotspot;
-      });
-
-      setVisibleHotspots(Object.values(hotspotMap));
-    };
 
     const updateMarkers = () => {
       if (activeLayerId !== RootLayerIDs.NewLifers || showsLikely) return;
@@ -774,7 +742,6 @@ export function BirdMap() {
     const onRender = () => {
       if (!map.getSource(activeLayerId) || !map.isSourceLoaded(activeLayerId))
         return;
-      updateVisibleHotspots();
       updateMarkers();
     };
     map.on('render', onRender);
@@ -843,17 +810,10 @@ export function BirdMap() {
       setLikely(null);
       return;
     }
-    const view = map.getBounds();
-    if (!view) return;
+    const bounds = boundsInView(map);
+    if (!bounds) return;
     let stale = false;
     setShowLoading(true);
-    const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
-    const bounds: Bounds = [
-      wrap(view.getWest()),
-      Math.max(-90, view.getSouth()),
-      wrap(view.getEast()),
-      Math.min(90, view.getNorth()),
-    ];
     fetchLikely(bounds, selectedMonth)
       .then((data) => {
         if (stale) return;
@@ -937,13 +897,7 @@ export function BirdMap() {
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
 
-    // Only applies to hotspot layers
-    const hotspotLayers = [
-      RootLayerIDs.PopularHotspots,
-      RootLayerIDs.LikelyCommonSpecies,
-    ];
-
-    hotspotLayers.forEach((layerId) => {
+    HOTSPOT_LAYERS.forEach((layerId) => {
       const circleLayerId = `${layerId}.${SubLayerIDs.UnclusteredPointsCircle}`;
       const labelLayerId = `${layerId}.${SubLayerIDs.UnclusteredPointsLabel}`;
 
@@ -977,30 +931,7 @@ export function BirdMap() {
         );
 
         // Scale up the circle radius for hovered marker
-        const baseRadius =
-          layerId === RootLayerIDs.PopularHotspots
-            ? [
-                'interpolate',
-                ['linear'],
-                ['get', 'checklist_count'],
-                0,
-                8,
-                200,
-                12,
-                1000,
-                18,
-              ]
-            : [
-                'interpolate',
-                ['linear'],
-                ['get', 'likely_common_and_uncommon_species_count'],
-                0,
-                6,
-                100,
-                12,
-                200,
-                20,
-              ];
+        const { radius: baseRadius, value } = HOTSPOT_STYLES[layerId];
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const radiusExpression: any = hoveredHotspotId
@@ -1020,15 +951,7 @@ export function BirdMap() {
 
         // Bring hovered marker to front by setting high sort key
         // Default: biggest value drawn first (negative for descending)
-        const defaultSortKey = [
-          '-',
-          [
-            'get',
-            layerId === RootLayerIDs.PopularHotspots
-              ? 'checklist_count'
-              : 'likely_common_and_uncommon_species_count',
-          ],
-        ];
+        const defaultSortKey = ['-', ['get', value]];
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const sortKeyExpression: any = hoveredHotspotId
           ? [
@@ -1117,53 +1040,46 @@ export function BirdMap() {
     listScope,
   ]);
 
-  // Effect to update hotspots when map moves or zooms
+  // The busiest hotspots of the part of the map in view
   useEffect(() => {
-    if (!mapLoaded) return;
-    if (
-      activeLayerId !== RootLayerIDs.PopularHotspots &&
-      activeLayerId !== RootLayerIDs.LikelyCommonSpecies
-    )
-      return;
-
-    let stale = false; // a slow answer for another month or place must not replace this one
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !isHotspotLayer(activeLayerId)) return;
+    const bounds = boundsInView(map);
+    if (!bounds) return;
+    let stale = false;
     setShowLoading(true);
-    const radiusKm = hotspotRadiusKm(debouncedZoom);
-
-    fetchPopularHotspots(
-      debouncedCenter.lat,
-      debouncedCenter.lng,
-      radiusKm,
-      selectedMonth
-    )
-      .then((data) => {
-        if (stale) return;
-        const features = hotspotsToGeoJson(data);
-        // the two hotspot layers are different views of the same data
-        for (const layerId of [
-          RootLayerIDs.PopularHotspots,
-          RootLayerIDs.LikelyCommonSpecies,
-        ]) {
-          const source = mapRef.current?.getSource(layerId) as
-            | GeoJSONSource
-            | undefined;
-          source?.setData({ type: 'FeatureCollection', features });
-        }
+    fetchBusiest(bounds, selectedMonth)
+      .then((data) => !stale && setBusiest(data))
+      .catch((error) => {
+        console.error('Fetch error:', error);
+        // never leave another month's numbers under this one's name
+        if (!stale) setBusiest(null);
       })
       .finally(() => {
         if (!stale) setShowLoading(false);
       });
     return () => {
       stale = true;
+      setShowLoading(false);
     };
-  }, [
-    debouncedCenter.lat,
-    debouncedCenter.lng,
-    debouncedZoom,
-    mapLoaded,
-    activeLayerId,
-    selectedMonth,
-  ]);
+  }, [debouncedCenter, debouncedZoom, mapLoaded, activeLayerId, selectedMonth]);
+  useEffect(() => {
+    if (!mapLoaded) return;
+    const features = busiestToGeoJson(busiest?.hotspots ?? []);
+    for (const layerId of HOTSPOT_LAYERS) {
+      const source = mapRef.current?.getSource(layerId) as
+        | GeoJSONSource
+        | undefined;
+      source?.setData({ type: 'FeatureCollection', features });
+    }
+  }, [mapLoaded, busiest]);
+  // the answer reaches a little past the edges of the map; the list does not
+  const hotspotsInView = useMemo(() => {
+    const view = mapRef.current?.getBounds();
+    if (!busiest || !view) return [];
+    return busiest.hotspots.filter((h) => view.contains([h.lon, h.lat]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busiest, debouncedCenter, debouncedZoom]);
 
   // Keep the address bar a link to what is on screen. ("Find a species" writes its own.)
   useEffect(() => {
@@ -1272,16 +1188,16 @@ export function BirdMap() {
     }
   }, []);
 
-  const handleHotspotClick = useCallback((hotspot: PopularHotspot) => {
+  const handleHotspotClick = useCallback((hotspot: BusyHotspot) => {
     mapRef.current?.flyTo({
-      center: [hotspot.longitude, hotspot.latitude],
+      center: [hotspot.lon, hotspot.lat],
       zoom: 14,
       essential: true,
     });
   }, []);
 
-  const handleHotspotHover = useCallback((hotspot: PopularHotspot | null) => {
-    setHoveredHotspotId(hotspot?.locality_id ?? null);
+  const handleHotspotHover = useCallback((hotspot: BusyHotspot | null) => {
+    setHoveredHotspotId(hotspot?.id ?? null);
   }, []);
 
   return (
@@ -1362,14 +1278,14 @@ export function BirdMap() {
           <LayerToggle
             id={RootLayerIDs.PopularHotspots}
             label="Popular hotspots"
-            helpText="Shows hotspots by the average number of checklists submitted per week."
+            helpText="Shows the most birded hotspots, by outings in the three months around the one you pick."
             checked={activeLayerId === RootLayerIDs.PopularHotspots}
             onClick={handleClick}
           />
           <LayerToggle
             id={RootLayerIDs.LikelyCommonSpecies}
             label="Species diversity"
-            helpText="Shows hotspots by the average number of species seen there each month."
+            helpText="Shows hotspots by how many species are common there: reported on at least 1 in 20 outings in the three months around the one you pick."
             checked={activeLayerId === RootLayerIDs.LikelyCommonSpecies}
             onClick={handleClick}
           />
@@ -1522,9 +1438,7 @@ export function BirdMap() {
             </span>
           </div>
         )}
-        {(activeLayerId === RootLayerIDs.PopularHotspots ||
-          activeLayerId === RootLayerIDs.LikelyCommonSpecies ||
-          (showsLikely && lifeData)) && (
+        {(isHotspotLayer(activeLayerId) || (showsLikely && lifeData)) && (
           <MonthSelector
             selectedMonth={selectedMonth}
             onMonthChange={setSelectedMonth}
@@ -1579,11 +1493,12 @@ export function BirdMap() {
       {activeLayerId === RootLayerIDs.FindSpecies && (
         <SpeciesPanel {...speciesPanelProps} />
       )}
-      {(activeLayerId === RootLayerIDs.PopularHotspots ||
-        activeLayerId === RootLayerIDs.LikelyCommonSpecies) && (
+      {isHotspotLayer(activeLayerId) && busiest && (
         <HotspotsList
-          visibleHotspots={debouncedVisibleHotspots}
-          activeLayerId={activeLayerId}
+          hotspots={hotspotsInView}
+          month={busiest.month}
+          capped={busiest.capped}
+          layer={activeLayerId}
           onHotspotClick={handleHotspotClick}
           onHotspotHover={handleHotspotHover}
           hoveredHotspotId={hoveredHotspotId}

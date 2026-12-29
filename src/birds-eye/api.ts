@@ -47,18 +47,6 @@ export type HomeLocationInfo = {
   checklist_count: number;
 };
 
-export type PopularHotspot = {
-  locality_id: string;
-  locality_name: string;
-  latitude: number;
-  longitude: number;
-  avg_weekly_checklists: number;
-  likely_common_species_count?: number;
-  likely_common_species_std_error?: number;
-  likely_uncommon_species_count?: number;
-  likely_common_and_uncommon_species_count?: number;
-};
-
 export function lifersToGeoJson(
   response: LocationByLiferResponse
 ): Feature<Geometry, GeoJsonProperties>[] {
@@ -113,31 +101,6 @@ export type RecentResponse = {
   radius_km?: number;
   back_days?: number;
 };
-
-export function hotspotsToGeoJson(hotspots: PopularHotspot[]) {
-  return hotspots.map((hotspot) => {
-    return {
-      type: 'Feature',
-      geometry: {
-        type: 'Point',
-        coordinates: [hotspot.longitude, hotspot.latitude],
-      },
-      properties: {
-        title: hotspot.locality_name,
-        location_id: hotspot.locality_id,
-        checklist_count: Math.round(hotspot.avg_weekly_checklists), // Round for display
-        avg_weekly_checklists: hotspot.avg_weekly_checklists,
-        likely_common_species_count: hotspot.likely_common_species_count || 0,
-        likely_common_species_std_error:
-          hotspot.likely_common_species_std_error || 0,
-        likely_uncommon_species_count:
-          hotspot.likely_uncommon_species_count || 0,
-        likely_common_and_uncommon_species_count:
-          hotspot.likely_common_and_uncommon_species_count || 0,
-      },
-    } as Feature<Geometry, GeoJsonProperties>;
-  });
-}
 
 /** GET a JSON endpoint; throws on a network error or a non-2xx status. */
 export async function getJson<T>(
@@ -204,16 +167,3 @@ export const fetchRecentSpecies = (
     longitude,
     species: species.join(','),
   });
-
-export const fetchPopularHotspots = async (
-  latitude: number,
-  longitude: number,
-  radiusKm: number,
-  month: number
-): Promise<PopularHotspot[]> =>
-  (await getJsonOrUndefined<PopularHotspot[]>('v1/popular_hotspots', {
-    latitude,
-    longitude,
-    radius_km: radiusKm,
-    month,
-  })) ?? [];

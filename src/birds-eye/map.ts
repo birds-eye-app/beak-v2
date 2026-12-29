@@ -2,6 +2,12 @@ import { Feature, GeoJsonProperties, Geometry } from 'geojson';
 import mapboxgl from 'mapbox-gl';
 import { GeoJSONSource, Map } from 'mapbox-gl';
 
+import {
+  HOTSPOT_STYLES,
+  HotspotNumbers,
+  hotspotSummary,
+  isHotspotLayer,
+} from './busiest';
 import { RootLayerIDs, SubLayerIDs } from './constants';
 import { Lifer } from './api';
 
@@ -65,34 +71,34 @@ export function addSourceAndLayer(
     `Adding source and layer for ${sourceId}, visibility: ${visibility}`
   );
 
+  const style = isHotspotLayer(sourceId) ? HOTSPOT_STYLES[sourceId] : undefined;
+
   // Popular hotspots and likely common species don't need clustering
-  const sourceConfig =
-    sourceId === RootLayerIDs.PopularHotspots ||
-    sourceId === RootLayerIDs.LikelyCommonSpecies
-      ? {
-          type: 'geojson' as const,
-          data: {
-            type: 'FeatureCollection' as const,
-            features: features,
-          },
-        }
-      : {
-          type: 'geojson' as const,
-          data: {
-            type: 'FeatureCollection' as const,
-            features: features,
-          },
-          cluster: true,
-          clusterMaxZoom: 14,
-          clusterRadius: 50,
-          clusterProperties: {
-            sum: ['+', ['get', 'liferCount', ['properties']]],
-            species_codes: [
-              'concat',
-              ['concat', ['get', 'speciesCodes', ['properties']], ','],
-            ],
-          },
-        };
+  const sourceConfig = isHotspotLayer(sourceId)
+    ? {
+        type: 'geojson' as const,
+        data: {
+          type: 'FeatureCollection' as const,
+          features: features,
+        },
+      }
+    : {
+        type: 'geojson' as const,
+        data: {
+          type: 'FeatureCollection' as const,
+          features: features,
+        },
+        cluster: true,
+        clusterMaxZoom: 14,
+        clusterRadius: 50,
+        clusterProperties: {
+          sum: ['+', ['get', 'liferCount', ['properties']]],
+          species_codes: [
+            'concat',
+            ['concat', ['get', 'speciesCodes', ['properties']], ','],
+          ],
+        },
+      };
 
   mapRef.addSource(sourceId, sourceConfig);
 
@@ -101,10 +107,7 @@ export function addSourceAndLayer(
   // the downside is that this will render too much and also cause unnecessary collisions
 
   // Only add cluster layers for sources that support clustering
-  if (
-    sourceId !== RootLayerIDs.PopularHotspots &&
-    sourceId !== RootLayerIDs.LikelyCommonSpecies
-  ) {
+  if (!isHotspotLayer(sourceId)) {
     mapRef.addLayer({
       id: `${sourceId}.${SubLayerIDs.ClusterCircles}`,
       type: 'circle',
@@ -141,10 +144,7 @@ export function addSourceAndLayer(
     });
   }
 
-  if (
-    sourceId !== RootLayerIDs.PopularHotspots &&
-    sourceId !== RootLayerIDs.LikelyCommonSpecies
-  ) {
+  if (!isHotspotLayer(sourceId)) {
     mapRef.addLayer({
       id: `${sourceId}.${SubLayerIDs.ClusterCount}`,
       type: 'symbol',
@@ -166,119 +166,30 @@ export function addSourceAndLayer(
     filter: ['!', ['has', 'point_count']],
     layout: {
       visibility: visibility,
-      'circle-sort-key':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? ['-', ['get', 'checklist_count']] // Sort circles by popularity (negative for descending)
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? ['-', ['get', 'likely_common_and_uncommon_species_count']] // Sort by likely species count
-            : ['-', ['get', 'liferCount']],
+      'circle-sort-key': ['-', ['get', style?.value ?? 'liferCount']],
     },
     paint: {
       'circle-stroke-color': 'white',
       'circle-stroke-width': 2,
-      'circle-color':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? [
-              'interpolate',
-              ['linear'],
-              ['get', 'checklist_count'],
-              0,
-              '#3F51B5', // Blue for low activity
-              200,
-              '#FF9800', // Orange for medium activity
-              1000,
-              '#F44336', // Red for high activity
-            ]
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? [
-                'case',
-                ['>', ['get', 'likely_common_species_std_error'], 1.5],
-                // High error (>1.5): very desaturated colors based on species count
-                [
-                  'interpolate',
-                  ['linear'],
-                  ['get', 'likely_common_and_uncommon_species_count'],
-                  0,
-                  'hsl(60, 20%, 70%)', // Very desaturated yellow-gray for low count
-                  100,
-                  'hsl(30, 30%, 60%)', // Desaturated orange-gray for medium
-                  200,
-                  'hsl(0, 40%, 50%)', // Desaturated red for high count
-                ],
-                ['>', ['get', 'likely_common_species_std_error'], 1],
-                // Medium error (1-1.5): moderately saturated
-                [
-                  'interpolate',
-                  ['linear'],
-                  ['get', 'likely_common_and_uncommon_species_count'],
-                  0,
-                  'hsl(60, 50%, 60%)', // Moderately saturated yellow
-                  100,
-                  'hsl(30, 60%, 55%)', // Moderately saturated orange
-                  200,
-                  'hsl(0, 70%, 50%)', // Moderately saturated red
-                ],
-                // Low error (≤1): highly saturated colors
-                [
-                  'interpolate',
-                  ['linear'],
-                  ['get', 'likely_common_and_uncommon_species_count'],
-                  0,
-                  'hsl(60, 80%, 50%)', // Bright yellow for low count
-                  100,
-                  'hsl(30, 90%, 50%)', // Bright orange for medium count
-                  200,
-                  'hsl(0, 90%, 50%)', // Bright red for high count
-                ],
-              ]
-            : [
-                'interpolate',
-                ['linear', 0.5],
-                ['get', 'liferCount'],
-                15,
-                '#fadd00',
-                250,
-                '#ff70ba',
-              ],
-      'circle-radius':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? [
-              'interpolate',
-              ['linear'],
-              ['get', 'checklist_count'],
-              0,
-              8,
-              200,
-              12,
-              1000,
-              18,
-            ]
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? [
-                'interpolate',
-                ['linear'],
-                ['get', 'likely_common_and_uncommon_species_count'],
-                0,
-                6, // Minimum radius for very low counts
-                100,
-                14, // Medium radius for 100 species (medium)
-                200,
-                20, // Large radius for 200 species (exceptional)
-              ]
-            : [
-                'interpolate',
-                ['linear'],
-                ['get', 'liferCount'],
-                10,
-                10,
-                250,
-                40,
-              ],
-      'circle-opacity':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 0.8
-          : 1,
+      'circle-color': style?.color ?? [
+        'interpolate',
+        ['linear', 0.5],
+        ['get', 'liferCount'],
+        15,
+        '#fadd00',
+        250,
+        '#ff70ba',
+      ],
+      'circle-radius': style?.radius ?? [
+        'interpolate',
+        ['linear'],
+        ['get', 'liferCount'],
+        10,
+        10,
+        250,
+        40,
+      ],
+      'circle-opacity': style?.opacity ?? 1,
     },
   });
 
@@ -288,92 +199,54 @@ export function addSourceAndLayer(
     source: sourceId,
     filter: ['!', ['has', 'point_count']],
     layout: {
-      'text-field':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? ['get', 'checklist_count']
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? ['get', 'likely_common_and_uncommon_species_count']
-            : ['get', 'liferCount'],
+      'text-field': ['get', style?.value ?? 'liferCount'],
       'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Bold'],
-      'text-size':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 10
-          : 12,
-      'symbol-sort-key':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? ['-', ['get', 'checklist_count']] // Sort by popularity (negative for descending)
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? ['-', ['get', 'likely_common_and_uncommon_species_count']] // Sort by likely species count
-            : ['-', ['get', 'liferCount']],
+      'text-size': isHotspotLayer(sourceId) ? 10 : 12,
+      'symbol-sort-key': ['-', ['get', style?.value ?? 'liferCount']],
       'text-allow-overlap': false, // Prevent text overlap
       'text-ignore-placement': false, // Respect collision detection
       visibility: visibility,
     },
     paint: {
-      'text-color':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 'white'
-          : 'black',
-      'text-halo-color':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 'rgba(0,0,0,0.7)'
-          : 'white',
+      'text-color': isHotspotLayer(sourceId) ? 'white' : 'black',
+      'text-halo-color': isHotspotLayer(sourceId) ? 'rgba(0,0,0,0.7)' : 'white',
       'text-halo-width': 1,
     },
   });
 
-  mapRef.addLayer({
-    id: `${sourceId}.${SubLayerIDs.UnclusteredPointsLabel}`,
-    type: 'symbol',
-    filter: ['!', ['has', 'point_count']],
-    source: sourceId,
-    layout: {
-      'text-field': ['get', 'title'],
-      'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
-      'text-offset': [
-        0,
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 1.5
-          : 1.25,
-      ],
-      'text-size':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? 12
-          : 15,
-      'text-anchor': 'top',
-      'icon-size': 0.5,
-      'symbol-sort-key':
-        sourceId === RootLayerIDs.PopularHotspots
-          ? ['-', ['get', 'checklist_count']] // Sort by popularity (negative for descending)
-          : sourceId === RootLayerIDs.LikelyCommonSpecies
-            ? ['-', ['get', 'likely_common_and_uncommon_species_count']] // Sort by likely species count
-            : ['-', ['get', 'liferCount']],
-      'text-optional': true, // Allow text to be hidden when there's collision
-      'text-allow-overlap': false, // Prevent label overlap
-      'text-ignore-placement': false, // Respect collision detection
-      visibility: visibility,
+  mapRef.addLayer(
+    {
+      id: `${sourceId}.${SubLayerIDs.UnclusteredPointsLabel}`,
+      type: 'symbol',
+      filter: ['!', ['has', 'point_count']],
+      source: sourceId,
+      layout: {
+        'text-field': ['get', 'title'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
+        'text-offset': [0, isHotspotLayer(sourceId) ? 1.5 : 1.25],
+        'text-size': isHotspotLayer(sourceId) ? 12 : 15,
+        'text-anchor': 'top',
+        'icon-size': 0.5,
+        'symbol-sort-key': ['-', ['get', style?.value ?? 'liferCount']],
+        'text-optional': true, // Allow text to be hidden when there's collision
+        'text-allow-overlap': false, // Prevent label overlap
+        'text-ignore-placement': false, // Respect collision detection
+        visibility: visibility,
+      },
+      paint: {
+        'text-color': isHotspotLayer(sourceId) ? '#333' : 'black',
+        'text-halo-color': 'white',
+        'text-halo-width': 1.5,
+      },
     },
-    paint: {
-      'text-color':
-        sourceId === RootLayerIDs.PopularHotspots ||
-        sourceId === RootLayerIDs.LikelyCommonSpecies
-          ? '#333'
-          : 'black',
-      'text-halo-color': 'white',
-      'text-halo-width': 1.5,
-    },
-  });
+    // under the numbers, which then win where a name and a number want the same spot
+    isHotspotLayer(sourceId)
+      ? `${sourceId}.${SubLayerIDs.UnclusteredPointsCount}`
+      : undefined
+  );
 
   // inspect a cluster on click (only for clustered layers)
-  if (
-    sourceId !== RootLayerIDs.PopularHotspots &&
-    sourceId !== RootLayerIDs.LikelyCommonSpecies
-  ) {
+  if (!isHotspotLayer(sourceId)) {
     mapRef.on('click', `${sourceId}.${SubLayerIDs.ClusterCircles}`, (e) => {
       const features = mapRef.queryRenderedFeatures(e.point, {
         layers: [`${sourceId}.${SubLayerIDs.ClusterCircles}`],
@@ -409,48 +282,20 @@ export function addSourceAndLayer(
         coordinates[0] += e.lngLat.lng > coordinates[0] ? 360 : -360;
       }
 
-      if (sourceId === RootLayerIDs.PopularHotspots) {
-        // Handle hotspot popup
-        const locationName = properties.title || 'Unknown Hotspot';
-        const locationId = properties.location_id;
-        const checklistCount = properties.checklist_count || 0;
-
+      if (isHotspotLayer(sourceId)) {
+        const id = String(properties.location_id);
+        const name = String(properties.title || 'Unknown Hotspot');
         const html = [
           '<div class=hotspot-popup-container>',
-          `<h4>${escapeHtml(locationName)}</h4>`,
-          `<p>${checklistCount} average weekly checklists</p>`,
+          `<h4>${escapeHtml(name)}</h4>`,
+          `<p>${hotspotSummary(properties as HotspotNumbers, sourceId)}</p>`,
           hotspotBirdsButton({
-            id: String(locationId),
-            name: String(locationName),
+            id,
+            name,
             lat: coordinates[1],
             lon: coordinates[0],
           }),
-          `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
-          '</div>',
-        ].join('\n');
-
-        new mapboxgl.Popup().setLngLat(coordinates).setHTML(html).addTo(mapRef);
-      } else if (sourceId === RootLayerIDs.LikelyCommonSpecies) {
-        // Handle likely common species popup
-        const locationName = properties.title || 'Unknown Hotspot';
-        const locationId = properties.location_id;
-        const likelySpeciesCount =
-          properties.likely_common_and_uncommon_species_count || 0;
-        const stdError = properties.likely_common_species_std_error || 0;
-
-        const html = [
-          '<div class=hotspot-popup-container>',
-          `<h4>${escapeHtml(locationName)}</h4>`,
-          `<p>Likely common species: ${likelySpeciesCount}</p>`,
-          `<p>Standard error: ${stdError.toFixed(2)}</p>`,
-          `<p>Uncommon species: ${properties.likely_uncommon_species_count || 0}</p>`,
-          hotspotBirdsButton({
-            id: String(locationId),
-            name: String(locationName),
-            lat: coordinates[1],
-            lon: coordinates[0],
-          }),
-          `<a class=ebird-hotspot-link href="${hotspotUrl(locationId)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
+          `<a class=ebird-hotspot-link href="${hotspotUrl(id)}" target="_blank" rel="noreferrer">View on eBird ↗</a>`,
           '</div>',
         ].join('\n');
 
