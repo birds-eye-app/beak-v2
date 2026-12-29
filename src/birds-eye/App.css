@@ -175,6 +175,12 @@
   font-family: monospace;
 }
 
+.hotspots-note {
+  margin: 0 0 6px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
 .checkbox-scroll-list {
   overflow-y: auto;
 }
