@@ -5,9 +5,13 @@ import {
   LikelyPlace,
   LikelyTargets,
 } from './likely';
+import { PhoneSheet } from './PhoneSheet';
 import { formatPercent, monthWindow, speciesTag } from './speciesMap';
 
 const MOST = 100; // rows: past that nobody is reading, and the map has the rest
+
+const counted = (n: number, what: string) =>
+  `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
 
 /** The birds you still need around here, by your best chance at each, and the best stops. */
 export function LikelyPanel({
@@ -17,6 +21,8 @@ export function LikelyPanel({
   chosen,
   onChoose,
   onOpen,
+  open,
+  onToggle,
 }: {
   targets: LikelyTargets;
   month: number;
@@ -25,6 +31,9 @@ export function LikelyPanel({
   chosen?: string;
   onChoose: (code: string | undefined) => void;
   onOpen: (place: LikelyPlace) => void;
+  /** phones: whether the list is unfolded */
+  open: boolean;
+  onToggle: () => void;
 }) {
   const [tab, setTab] = useState<'birds' | 'stops'>('birds');
   const { birds, stops } = targets;
@@ -32,8 +41,25 @@ export function LikelyPanel({
   const few = (outings: number) =>
     outings < FEW_OUTINGS ? ' · few outings' : '';
   return (
-    <div className="right-species-bar species-panel likely-panel">
-      <h3>Likely in {monthWindow(month)}</h3>
+    <PhoneSheet
+      className="species-panel likely-panel"
+      open={open}
+      onToggle={onToggle}
+      summary={
+        bird ? (
+          <>
+            <strong>{bird.species.name}</strong> ·{' '}
+            {counted(bird.chances.length, 'hotspot')}
+          </>
+        ) : (
+          <>
+            <strong>{counted(birds.length, 'bird')}</strong> likely in{' '}
+            {monthWindow(month)}
+          </>
+        )
+      }
+    >
+      <h3 className="desktop-only">Likely in {monthWindow(month)}</h3>
       {bird ? (
         <>
           <button
@@ -43,7 +69,7 @@ export function LikelyPanel({
           >
             ← All birds you need
           </button>
-          <h4>{bird.species.name}</h4>
+          <h4 className="desktop-only">{bird.species.name}</h4>
           {speciesTag(bird.species) && (
             <p className="species-endemic">{speciesTag(bird.species)}</p>
           )}
@@ -150,6 +176,6 @@ export function LikelyPanel({
         today, switch to Realtime.
         {capped && ' Showing the busiest hotspots in view: zoom in for more.'}
       </p>
-    </div>
+    </PhoneSheet>
   );
 }

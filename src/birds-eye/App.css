@@ -1045,10 +1045,136 @@ select.species-region {
   }
 }
 
-/* phones: leave some map between the controls and the list */
+/* Targets on a phone: settings and list each fold down to one line, and the map gets the rest */
+.phone-sheet-body {
+  display: contents;
+}
 @media only screen and (max-width: 768px) {
-  .right-species-bar.likely-panel {
-    max-height: 36vh;
-    max-height: 36dvh;
+  .right-species-bar.phone-sheet {
+    display: flex;
+    flex-direction: column;
+    max-height: 50vh;
+    max-height: 50dvh;
+    margin: 8px;
+    padding: 0 8px;
+    overflow: hidden;
+  }
+  .phone-sheet-body {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 8px;
+  }
+  .phone-sheet.folded .phone-sheet-body {
+    display: none;
+  }
+  .phone-sheet .checkbox-scroll-list {
+    max-height: none;
+    overflow: visible;
+  }
+  button.phone-sheet-toggle.mobile-only {
+    display: flex;
+    flex: none;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px; /* a thumb's height */
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    color: #fff;
+    font-family: inherit;
+    font-size: 14px;
+    text-align: left;
+  }
+  .phone-sheet-summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone-sheet-toggle span:last-child {
+    white-space: nowrap;
+  }
+
+  .mapboxgl-ctrl-bottom-left,
+  .mapboxgl-ctrl-bottom-right,
+  .loadingBar {
+    bottom: var(--sheet-height, 0);
+  }
+
+  .realtime-panel h3 {
+    margin: 8px 0 4px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: normal;
+    opacity: 0.8;
+  }
+  .realtime-panel .checkbox-scroll-list label {
+    padding: 8px 0;
+  }
+  .realtime-panel .checkbox-scroll-list button {
+    align-self: stretch;
+    margin: 3px 0;
+  }
+  .realtime-panel .checkbox-group button {
+    padding: 8px 12px;
+  }
+
+  .targets-controls > label {
+    order: 1;
+  }
+  .targets-note {
+    order: 2;
+  }
+  .targets-controls > .targets-settings {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .targets-controls:not(.open) > label,
+  .targets-controls:not(.open) > .targets-note:not(.problem) {
+    display: none;
+  }
+  button.targets-settings.mobile-only {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .targets-settings span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* the page's hover shadow for buttons also reaches what is inside them */
+  .phone-sheet-toggle span:hover,
+  .targets-settings span:hover {
+    box-shadow: none;
+  }
+  .targets-when {
+    order: -1;
+  }
+  .targets-when button {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+
+  .outdated-export {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 6px 8px;
+  }
+  .outdated-export p {
+    flex-basis: 100%;
+    margin: 0;
   }
 }

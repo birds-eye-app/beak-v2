@@ -21,6 +21,7 @@ import {
   fetchSpeciesMapMeta,
   fetchSpeciesOptions,
   fetchSpeciesPlace,
+  MONTH_NAMES,
   monthWindow,
   parseSpeciesLink,
   speciesTag,
@@ -31,6 +32,7 @@ import {
   goToPlace,
   TO_PLACE,
 } from './placeSearch';
+import { PhoneSheet } from './PhoneSheet';
 import { MapStart, useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
@@ -205,11 +207,13 @@ const MonthSelector = ({
     <div
       style={{
         display: 'flex',
-        width: 'fit-content',
+        // phones: the full width, for months a thumb can hit
+        width: isNarrow ? 'auto' : 'fit-content',
+        marginTop: isNarrow ? '8px' : undefined,
         gap: isNarrow ? '2px' : '8px',
         alignItems: 'center',
         backgroundColor: 'rgba(255,255,255,0.9)',
-        padding: '8px',
+        padding: isNarrow ? '2px' : '8px',
         borderRadius: '4px',
         border: '1px solid #ccc',
       }}
@@ -224,7 +228,9 @@ const MonthSelector = ({
               alignItems: 'center',
               cursor: 'pointer',
               fontSize: '11px',
-              padding: isNarrow ? '4px 4px' : '4px 6px',
+              flex: isNarrow ? 1 : undefined,
+              justifyContent: 'center',
+              padding: isNarrow ? '8px 0' : '4px 6px',
               borderRadius: '3px',
               backgroundColor:
                 selectedMonth === monthNumber ? '#4CAF50' : 'transparent',
@@ -259,6 +265,8 @@ const HotspotsList = ({
   onHotspotClick,
   onHotspotHover,
   hoveredHotspotId,
+  open,
+  onToggle,
 }: {
   /** the hotspots in view */
   hotspots: BusyHotspot[];
@@ -268,6 +276,9 @@ const HotspotsList = ({
   onHotspotClick?: (hotspot: BusyHotspot) => void;
   onHotspotHover?: (hotspot: BusyHotspot | null) => void;
   hoveredHotspotId?: string | null;
+  /** phones: whether the list is unfolded */
+  open: boolean;
+  onToggle: () => void;
 }) => {
   if (hotspots.length === 0) {
     return null;
@@ -276,8 +287,21 @@ const HotspotsList = ({
   const isDiversity = layer === RootLayerIDs.LikelyCommonSpecies;
 
   return (
-    <div className="right-species-bar">
-      <h3>
+    <PhoneSheet
+      open={open}
+      onToggle={onToggle}
+      summary={
+        <>
+          <strong>
+            {capped && 'Top '}
+            {hotspots.length.toLocaleString()}{' '}
+            {hotspots.length === 1 ? 'hotspot' : 'hotspots'}
+          </strong>{' '}
+          in {monthWindow(month)}
+        </>
+      }
+    >
+      <h3 className="desktop-only">
         {isDiversity ? 'Species diversity' : 'Popular hotspots'} in{' '}
         {monthWindow(month)}
       </h3>
@@ -346,7 +370,7 @@ const HotspotsList = ({
           );
         })}
       </div>
-    </div>
+    </PhoneSheet>
   );
 };
 
@@ -486,6 +510,10 @@ export function BirdMap() {
   });
   const [showLoading, setShowLoading] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  // phones: the lists, and the settings of Targets, start folded, so that the map has the screen
+  const [targetSettingsOpen, setTargetSettingsOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const toggleList = () => setListOpen((v) => !v);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
   const [visibleSpecies, setVisibleSpecies] = useState<Lifer[]>([]);
@@ -1189,6 +1217,7 @@ export function BirdMap() {
   }, []);
 
   const handleHotspotClick = useCallback((hotspot: BusyHotspot) => {
+    setListOpen(false); // phones: the list would cover the place it goes to
     mapRef.current?.flyTo({
       center: [hotspot.lon, hotspot.lat],
       zoom: 14,
@@ -1199,6 +1228,16 @@ export function BirdMap() {
   const handleHotspotHover = useCallback((hotspot: BusyHotspot | null) => {
     setHoveredHotspotId(hotspot?.id ?? null);
   }, []);
+
+  // why Targets shows nothing here, if it does: also said on a phone with the settings folded
+  const targetsProblem =
+    zoom < (showsLikely ? LIKELY_MIN_ZOOM : 6)
+      ? showsLikely
+        ? 'Zoom in to see which birds are likely.'
+        : 'Zoom in to see recent sightings.'
+      : targetsFailed
+        ? COULD_NOT_LOAD
+        : undefined;
 
   return (
     <div className={`root-container${hasBirdLists ? ' has-bird-lists' : ''}`}>
@@ -1338,15 +1377,17 @@ export function BirdMap() {
             activeLayerId === RootLayerIDs.NewLifers) && (
             <div className="outdated-export" role="status">
               <p>
-                <strong>Your eBird export is out of date.</strong> eBird has
-                renamed or split {outdated.length} of your species since you
-                downloaded it (
-                {outdated
-                  .slice(0, 3)
-                  .map((l) => l.common_name)
-                  .join(', ')}
-                {outdated.length > 3 ? '…' : ''}), so some targets may be birds
-                you already have.
+                <strong>Your eBird export is out of date.</strong>{' '}
+                <span className="desktop-only">
+                  eBird has renamed or split {outdated.length} of your species
+                  since you downloaded it (
+                  {outdated
+                    .slice(0, 3)
+                    .map((l) => l.common_name)
+                    .join(', ')}
+                  {outdated.length > 3 ? '…' : ''}), so some targets may be
+                  birds you already have.
+                </span>
               </p>
               <a
                 href="https://ebird.org/downloadMyData"
@@ -1374,7 +1415,21 @@ export function BirdMap() {
             </div>
           )}
         {activeLayerId === RootLayerIDs.NewLifers && lifeData && (
-          <div className="targets-controls">
+          <div
+            className={`targets-controls${targetSettingsOpen ? ' open' : ''}`}
+          >
+            <button
+              type="button"
+              className="targets-settings mobile-only"
+              aria-expanded={targetSettingsOpen}
+              onClick={() => setTargetSettingsOpen((v) => !v)}
+            >
+              <span>
+                {kindLabel(listKind)} · {SCOPE_LABELS[listScope]}
+                {showsLikely && ` · ${MONTH_NAMES[selectedMonth - 1]}`}
+              </span>
+              <span aria-hidden="true">{targetSettingsOpen ? '▴' : '▾'}</span>
+            </button>
             <label>
               Needed for my
               <select
@@ -1423,26 +1478,25 @@ export function BirdMap() {
                 </button>
               </div>
             )}
-            <span className="targets-note">
-              {showsLikely
-                ? zoom < LIKELY_MIN_ZOOM
-                  ? 'Zoom in to see which birds are likely.'
-                  : targetsFailed
-                    ? COULD_NOT_LOAD
-                    : 'Circles: new birds to expect on an average outing.'
-                : zoom < 6
-                  ? 'Zoom in to see recent sightings.'
-                  : targetsFailed
-                    ? COULD_NOT_LOAD
-                    : 'Last 2 weeks within 50 km, or 30 days elsewhere in the state.'}
+            <span className={`targets-note${targetsProblem ? ' problem' : ''}`}>
+              {targetsProblem ??
+                (showsLikely
+                  ? 'Circles: new birds to expect on an average outing.'
+                  : 'Last 2 weeks within 50 km, or 30 days elsewhere in the state.')}
             </span>
           </div>
         )}
         {(isHotspotLayer(activeLayerId) || (showsLikely && lifeData)) && (
-          <MonthSelector
-            selectedMonth={selectedMonth}
-            onMonthChange={setSelectedMonth}
-          />
+          <div
+            className={
+              showsLikely && !targetSettingsOpen ? 'desktop-only' : undefined
+            }
+          >
+            <MonthSelector
+              selectedMonth={selectedMonth}
+              onMonthChange={setSelectedMonth}
+            />
+          </div>
         )}
       </div>
       <div id="map-container" ref={mapContainerRef} />
@@ -1460,6 +1514,8 @@ export function BirdMap() {
           capped={likely.capped}
           chosen={shownBird}
           onChoose={setChosenBird}
+          open={listOpen}
+          onToggle={toggleList}
           onOpen={(hotspot) =>
             setOpenHotspot({ hotspot, month: selectedMonth })
           }
@@ -1483,6 +1539,8 @@ export function BirdMap() {
           <SpeciesSelectionList
             filter={speciesFilter}
             tags={speciesTags}
+            open={listOpen}
+            onToggle={toggleList}
             visibleSpeciesWithLocation={visibleSpeciesWithLocation}
             onUpdateToCheckedCodes={(checkedCodes) => {
               console.debug(`updating species filter to ${checkedCodes}`);
@@ -1502,6 +1560,8 @@ export function BirdMap() {
           onHotspotClick={handleHotspotClick}
           onHotspotHover={handleHotspotHover}
           hoveredHotspotId={hoveredHotspotId}
+          open={listOpen}
+          onToggle={toggleList}
         />
       )}
     </div>

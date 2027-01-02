@@ -598,6 +598,26 @@ export function wrapBounds([west, south, east, north]: Bounds): Bounds {
   return [wrap(west), lat(south), wrap(east), lat(north)];
 }
 
+/**
+ * Regions on both sides of the date line that the tables frame as nearly the whole globe, west
+ * of one side to east of the other: where they really are. East is above 180, as map libraries
+ * take it.
+ */
+const ACROSS_DATE_LINE: Record<string, Bounds> = {
+  FJ: [176.8, -19.3, 181.9, -15.9],
+  'FJ-N': [178.4, -17.1, 180.3, -16.0],
+  'FJ-E': [177.0, -19.3, 181.9, -12.4],
+  KI: [172.5, -11.6, 210.0, 4.9],
+  UM: [166.4, 5.7, 200.2, 28.4],
+  'US-AK-016': [172.3, 51.2, 195.0, 57.4],
+};
+
+/** The frame to open a region on. */
+export function regionFrame(region: { code: string; bbox: Bounds }): Bounds {
+  const [west, , east] = region.bbox;
+  return (east - west > 180 && ACROSS_DATE_LINE[region.code]) || region.bbox;
+}
+
 /** Whether `inner` lies within `outer`; both may cross the date line. */
 export function boundsContain(outer: Bounds, inner: Bounds): boolean {
   if (inner[1] < outer[1] || inner[3] > outer[3]) return false;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_PINS_ZOOM,
+  Bounds,
   boundsContain,
   buildSpeciesLink,
   cellCenter,
@@ -26,6 +27,7 @@ import {
   placesInView,
   placeTrail,
   raritySentence,
+  regionFrame,
   regionPlaces,
   scaleForZoom,
   squaresShown,
@@ -752,5 +754,24 @@ describe('the date line', () => {
     expect(boundsContain([170, 0, -170, 10], [175, 1, -175, 9])).toBe(true);
     expect(boundsContain([170, 0, -170, 10], [160, 1, -175, 9])).toBe(false);
     expect(boundsContain([-180, -90, 180, 90], [170, 0, -170, 10])).toBe(true);
+  });
+});
+
+describe('regionFrame', () => {
+  it('frames Fiji where it is, not round the whole globe', () => {
+    const [west, , east] = regionFrame({
+      code: 'FJ',
+      bbox: [-180, -19.05, 179.99, -12.5],
+    });
+    expect(east - west).toBeLessThan(10);
+    expect(west).toBeLessThan(177.3); // the main island
+    expect(east).toBeGreaterThan(180); // the eastern islands
+  });
+
+  it('keeps the frame of every other region, and a repaired one', () => {
+    const wide: Bounds = [-117, 14, -86, 32];
+    expect(regionFrame({ code: 'MX', bbox: wide })).toBe(wide);
+    const repaired: Bounds = [177, -19, 182, -16];
+    expect(regionFrame({ code: 'FJ', bbox: repaired })).toBe(repaired);
   });
 });

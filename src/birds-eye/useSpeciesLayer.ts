@@ -57,6 +57,7 @@ import {
   SpeciesArea,
   SpeciesPlace,
   squaresShown,
+  regionFrame,
   wrapBounds,
 } from './speciesMap';
 
@@ -452,7 +453,7 @@ export function useSpeciesLayer({
     )
       return;
     pageFramed();
-    const [west, south, east, north] = region.bbox;
+    const [west, south, east, north] = regionFrame(region);
     map.fitBounds(
       [
         [west, south],
@@ -568,7 +569,7 @@ export function useSpeciesLayer({
   // is looking at: a coastal bird in a whole state is a few specks otherwise. Changing the month or the time of day keeps the view the user has.
   const framedSpeciesRef = useRef<string | undefined>(undefined);
   const regionBoxRef = useRef<Bounds | undefined>(undefined);
-  regionBoxRef.current = region?.bbox;
+  regionBoxRef.current = region ? regionFrame(region) : undefined;
   useEffect(() => {
     const map = mapRef.current;
     if (!active || !mapLoaded || !map || !data) return;
