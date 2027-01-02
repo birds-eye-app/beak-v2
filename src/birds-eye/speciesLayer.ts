@@ -11,12 +11,15 @@ import {
   cellId,
   cellLabel,
   cellsToGeoJson,
+  countryFlag,
+  countryOf,
   FINE_ZOOM,
   formatPercent,
   FREQUENCY_STOPS,
   hotspotsToGeoJson,
   hotspotWarnings,
   MID_ZOOM,
+  placeName,
   zoomInTarget,
   SpeciesCell,
   SpeciesCellsResponse,
@@ -82,6 +85,7 @@ export type HotspotContext = {
   period: string;
   month: number; // 0 = all year
   release: string; // eBird's data ends with it
+  flags?: boolean; // more than one country is on the map: say which one a hotspot is in
 };
 type PinContext = {
   byId: Record<string, SpeciesHotspot>;
@@ -92,8 +96,9 @@ const pinContext = new WeakMap<Map, PinContext>();
 /** What the card says about one hotspot. Pure, so it can be tested. */
 export function hotspotPopupHtml(
   h: SpeciesHotspot,
-  { speciesName, period, month, release }: HotspotContext
+  { speciesName, period, month, release, flags }: HotspotContext
 ): string {
+  const country = flags && h.region ? countryOf(h.region) : null;
   const outings = `${h.found.toLocaleString()} of ${h.checklists.toLocaleString()} ${
     period === 'night' ? 'after-dark ' : ''
   }outings`;
@@ -101,7 +106,7 @@ export function hotspotPopupHtml(
   return [
     '<div class="species-popup">',
     `<h4>${escapeHtml(h.name)}</h4>`,
-    '<p class="species-popup-area">eBird hotspot</p>',
+    `<p class="species-popup-area">eBird hotspot${country ? ` · ${countryFlag(country)} ${escapeHtml(placeName(country))}` : ''}</p>`,
     `<p><strong>${formatPercent(h.frequency)}</strong> of outings here found ${escapeHtml(speciesName)} (${outings}).</p>`,
     ...hotspotWarnings(h, month, release).map(
       (text) => `<p class="species-popup-warning">⚠ ${escapeHtml(text)}</p>`
@@ -153,7 +158,7 @@ export function cellPopupHtml(
     );
   } else {
     lines.push(
-      `<p><strong>${formatPercent(cell.frequency)}</strong> of outings found ${escapeHtml(response.species.name)} (${outings}).</p>`,
+      `<p><strong>${formatPercent(cell.frequency)}</strong> of outings found ${escapeHtml(response.species.name ?? '')} (${outings}).</p>`,
       `<p>Likely range ${formatPercent(cell.low)}–${formatPercent(cell.high)}.</p>`
     );
   }
@@ -193,7 +198,7 @@ function blockPopupHtml(
     );
   } else {
     lines.push(
-      `<p><strong>${formatPercent(cell.frequency)}</strong> of outings found ${escapeHtml(response.species.name)} (${outings}).</p>`,
+      `<p><strong>${formatPercent(cell.frequency)}</strong> of outings found ${escapeHtml(response.species.name ?? '')} (${outings}).</p>`,
       `<p>Found in ${(cell.squares_found ?? 0).toLocaleString()} of the ${squares.toLocaleString()} places birded here.</p>`
     );
   }

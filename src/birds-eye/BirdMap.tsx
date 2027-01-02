@@ -1359,6 +1359,9 @@ export function BirdMap() {
                 missing={speciesPanelProps.missing}
                 place={speciesPanelProps.place}
                 onRegion={speciesPanelProps.onRegion}
+                locked={speciesPanelProps.locked}
+                onLock={speciesPanelProps.onLock}
+                everywhere={speciesPanelProps.everywhere}
               />
             </div>
           )}

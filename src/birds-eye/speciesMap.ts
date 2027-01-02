@@ -7,6 +7,7 @@
 // grades the evidence behind each one; this module only fetches and shapes that for the map.
 import { Feature, GeoJsonProperties, Geometry } from 'geojson';
 import { getJson } from './api';
+import { MapPosition, positionParam } from './viewLink';
 
 export type Period = 'day' | 'night';
 export type Support = 'strong' | 'some' | 'thin';
@@ -33,6 +34,8 @@ export type SpeciesMapRegion = {
 export type SpeciesMapMeta = {
   /** the backend can list the birds of a hotspot, and of the hotspots in view */
   birds?: boolean;
+  /** the backend answers for a piece of the map, whatever regions are in it */
+  views?: boolean;
   ready: boolean;
   regions?: SpeciesMapRegion[];
   /** the countries that are mapped as several regions, each the sum of them */
@@ -119,8 +122,8 @@ export type SpeciesCellsResponse = {
   region: string;
   species: {
     code: string;
-    name: string;
-    scientific_name: string;
+    name: string | null; // null for a view that none of its regions has it in
+    scientific_name: string | null;
     family: string | null;
     period: Period;
     endemic?: Endemism | null;
@@ -190,6 +193,49 @@ export const fetchSpeciesCells = (
     ...boundsParam(bounds),
   });
 
+// The same three for a piece of the map, whatever regions are in it.
+
+const viewParam = (bounds: Bounds) => ({
+  bounds: bounds.map((v) => v.toFixed(3)).join(','),
+});
+
+export const fetchViewSpecies = (bounds: Bounds) =>
+  getJson<{ regions: string[]; species: SpeciesOption[] }>(
+    'v1/species_map/species',
+    viewParam(bounds)
+  );
+
+/** `squares`: false for the totals and the season alone. */
+export const fetchViewCells = (
+  bounds: Bounds,
+  species: string,
+  month: number,
+  period: Period,
+  scale: MapScale,
+  squares = true
+) =>
+  getJson<SpeciesCellsResponse>('v1/species_map/cells', {
+    species,
+    month,
+    period,
+    ...(scale > 1 ? { scale } : {}),
+    ...(squares ? {} : { squares: 'false' }),
+    ...viewParam(bounds),
+  });
+
+export const fetchViewHotspots = (
+  bounds: Bounds,
+  species: string,
+  month: number,
+  period: Period
+) =>
+  getJson<SpeciesHotspotsResponse>('v1/species_map/hotspots', {
+    species,
+    month,
+    period,
+    ...viewParam(bounds),
+  });
+
 /**
  * A 2 km square is a pixel or two on a map of a whole state, so from further out the map asks
  * for the same numbers summed into bigger squares: 5 x 5 (about 10 km) and 25 x 25 (about 50 km).
@@ -245,7 +291,12 @@ export function speciesTag(
   if (o.endemic?.range) parts.push(`💎 ${o.endemic.range} range`);
   if (o.experience) parts.push('🔭 takes experience or a guide');
   if (o.period === 'night') parts.push('🌙 after dark');
-  if (o.rarity) parts.push('🦄 hardly ever reported');
+  // measured in one region, and often not so in the next: say which
+  if (o.rarity) {
+    parts.push(
+      `🦄 hardly ever reported in ${o.rarity.place_name ?? placeName(o.rarity.place)}`
+    );
+  }
   return parts.join(' · ');
 }
 
@@ -305,6 +356,7 @@ export function endemicSentence(
 export type SpeciesHotspot = {
   id: string; // eBird locality id
   name: string;
+  region?: string; // the mapped region it is in, for a view that can hold several
   lat: number;
   lon: number;
   checklists: number;
@@ -325,6 +377,19 @@ export type SpeciesHotspot = {
   /** about how often a newcomer alone, and an experienced or guided birder, find it here */
   by_experience?: { new: number; experienced: number };
 };
+
+/** "US-NY" -> "US" */
+export const countryOf = (region: string) => region.split('-')[0];
+
+/** "CA" -> 🇨🇦 (Windows has no flags and shows the two letters). '' for what is no country. */
+export function countryFlag(country: string): string {
+  if (!/^[A-Z]{2}$/.test(country) || (country[0] === 'X' && country !== 'XK')) {
+    return '';
+  }
+  return String.fromCodePoint(
+    ...[...country].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)
+  );
+}
 
 /** "Nov–Jan", or '' for the whole year. */
 export const monthWindow = (month: number) => {
@@ -594,6 +659,19 @@ export function supportReason(cell: SpeciesCell): string {
 /** west, south, east, north */
 export type Bounds = [number, number, number, number];
 
+/** Bounds with this many times their own width and height added on each side. */
+export function growBounds(bounds: Bounds, by: number): Bounds {
+  const [west, south, east, north] = bounds;
+  const width = east >= west ? east - west : east - west + 360;
+  const height = north - south;
+  return wrapBounds([
+    west - by * width,
+    south - by * height,
+    west + width + by * width,
+    north + by * height,
+  ]);
+}
+
 /** Splits a view into bounds within -180..180; west above east means across the date line. */
 export function wrapBounds([west, south, east, north]: Bounds): Bounds {
   const lat = (v: number) => Math.max(-90, Math.min(90, v));
@@ -816,6 +894,8 @@ export type SpeciesLink = {
   period: Period | 'auto';
   /** the "Likely areas" squares are shown instead of just the hotspots */
   areas: boolean;
+  /** where the map is; only without a region. Read by viewLink.ts, as for the other layers. */
+  at?: MapPosition;
 };
 
 /** Read ?species=purtod1&month=3&period=night&region=PR; anything malformed is ignored. */
@@ -861,8 +941,9 @@ export function buildSpeciesLink(link: SpeciesLink): string {
     q.set('month', link.month ? String(link.month) : 'all');
     if (link.period !== 'auto') q.set('period', link.period);
     if (link.areas) q.set('areas', '1');
+    if (!link.region && link.at) q.set('at', positionParam(link.at));
   }
-  const s = q.toString();
+  const s = q.toString().replace(/%2C/g, ',');
   return s ? `?${s}` : '';
 }
 

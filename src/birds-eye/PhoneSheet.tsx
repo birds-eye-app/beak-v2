@@ -1,4 +1,33 @@
-import React, { ReactNode, useEffect, useRef } from 'react';
+import React, {
+  ReactNode,
+  RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+/**
+ * Phones: Mapbox's logo and info button sit in the bottom corners, over a sheet, and take the taps
+ * meant for it. The styles lift them (and the loading bar) by the height this keeps.
+ */
+export function useSheetHeight(ref: RefObject<HTMLDivElement | null>) {
+  const [sheet, setSheet] = useState<HTMLDivElement | null>(null);
+  // a panel can have nothing to show at first: look again after every render
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setSheet(ref.current));
+  useEffect(() => {
+    const root = sheet?.parentElement;
+    if (!sheet || !root) return;
+    const observer = new window.ResizeObserver(() =>
+      root.style.setProperty('--sheet-height', `${sheet.offsetHeight}px`)
+    );
+    observer.observe(sheet);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--sheet-height');
+    };
+  }, [sheet]);
+}
 
 /**
  * The panel of a list: on the right of a wide screen, where it is always open, and along the
@@ -19,21 +48,7 @@ export function PhoneSheet({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  // Phones: Mapbox's logo and info button sit in the bottom corners, over the sheet, and take the
-  // taps meant for it. The styles lift them (and the loading bar) by this much.
-  useEffect(() => {
-    const sheet = ref.current;
-    const root = sheet?.parentElement;
-    if (!sheet || !root) return;
-    const observer = new window.ResizeObserver(() =>
-      root.style.setProperty('--sheet-height', `${sheet.offsetHeight}px`)
-    );
-    observer.observe(sheet);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty('--sheet-height');
-    };
-  }, []);
+  useSheetHeight(ref);
   return (
     <div
       ref={ref}

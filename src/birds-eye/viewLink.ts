@@ -4,8 +4,9 @@
 //   ?view=targets&when=likely&month=5&at=17.07,-96.72,10
 //   ?view=hotspots&month=5&at=17.07,-96.72,10
 //
-// "Find a species" keeps its own older form (?region=PR&species=purtod1, see speciesMap.ts) and
-// has no `view`, so links already shared keep working. Nothing personal goes in a link: a
+// "Find a species" keeps its own older form (see speciesMap.ts): ?region=PR&species=purtod1 when it
+// is locked to a region, else ?species=purtod1&at=18.2,-66.4,9 for that piece of the map. It has
+// no `view`, so links already shared keep working. Nothing personal goes in a link: a
 // targets link says which KIND of list, never what is on it.
 import { RootLayerIDs } from './constants';
 import type { ListKind, ListScope } from './lifeList';
@@ -59,9 +60,17 @@ export function parseViewLink(search: string): ViewLink {
     scope: LIST_SCOPES.includes(scope) ? scope : 'world',
     ...(q.get('when') === 'likely' ? { likely: true } : {}),
     month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0,
-    at: view ? parsePosition(q.get('at')) : undefined,
+    // a species without a region is wherever the map is
+    at:
+      view || (q.has('species') && !q.has('region'))
+        ? parsePosition(q.get('at'))
+        : undefined,
   };
 }
+
+/** "40.7245,-73.9434,11.0": 4 decimals is about 10 m, plenty for a map view, and short. */
+export const positionParam = ({ lat, lng, zoom }: MapPosition) =>
+  `${lat.toFixed(4)},${lng.toFixed(4)},${zoom.toFixed(1)}`;
 
 /** The query string for a view; '' for a layer that has its own links ("Find a species"). */
 export function buildViewLink(link: ViewLink): string {
@@ -82,11 +91,7 @@ export function buildViewLink(link: ViewLink): string {
     q.set('month', String(link.month));
   }
   if (link.at) {
-    // 4 decimals is about 10 m: plenty for a map view, and short
-    q.set(
-      'at',
-      `${link.at.lat.toFixed(4)},${link.at.lng.toFixed(4)},${link.at.zoom.toFixed(1)}`
-    );
+    q.set('at', positionParam(link.at));
   }
   // commas are fine in a query string and far easier to read than %2C
   return `?${q.toString().replace(/%2C/g, ',')}`;

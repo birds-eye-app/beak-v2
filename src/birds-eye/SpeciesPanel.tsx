@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
+import { useSheetHeight } from './PhoneSheet';
 import { RegionIndex } from './regionIndex';
 import { RegionMenu } from './RegionMenu';
 import {
   Bounds,
   cellId,
   cellLabel,
+  cellsInView,
+  countryFlag,
+  countryOf,
   darkestShare,
   endemicSentence,
   dataEnd,
@@ -18,6 +22,7 @@ import {
   MAX_HOTSPOTS,
   FREQUENCY_STOPS,
   Period,
+  placeName,
   placesInView,
   placeTrail,
   raritySentence,
@@ -38,6 +43,7 @@ import {
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const LIST_LENGTH = 25;
+const MOST_LISTED = 1500; // species in the menu before anything is typed
 
 export type SpeciesPanelProps = {
   /** undefined while loading, null when the backend has no species map (yet) */
@@ -47,6 +53,13 @@ export type SpeciesPanelProps = {
   /** where the map is centred; null until known */
   place: SpeciesPlace | null;
   onRegion: (code: string) => void;
+  /** the lists stay with `region` wherever the map goes */
+  locked: boolean;
+  onLock: () => void;
+  /** the lists are about everything on the map; `region` is only what is under its centre */
+  everywhere: boolean;
+  /** more than one country is on the map */
+  flags: boolean;
   onRetry: () => void;
   options: SpeciesOption[];
   selected: SpeciesOption | null;
@@ -87,6 +100,8 @@ export type SpeciesPanelProps = {
 type ListedPlace = {
   id: string;
   name: string;
+  /** the country it is in, where the map shows more than one */
+  country?: string;
   detail: string;
   /** how often newcomers and experienced or guided birders find it there */
   split?: string;
@@ -221,7 +236,13 @@ function Legend({
   );
 }
 
-function HowToRead({ region }: { region: SpeciesMapRegion }) {
+function HowToRead({
+  region,
+  everywhere,
+}: {
+  region: SpeciesMapRegion;
+  everywhere: boolean;
+}) {
   return (
     <details className="species-how">
       <summary>How to read this map</summary>
@@ -240,10 +261,13 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
       <p>
         Only complete eBird checklists of {region.min_minutes} minutes to{' '}
         {region.max_minutes / 60} hours covering at most {region.max_km} km
-        count, {region.first_year}–{region.last_year}:{' '}
-        {region.checklists.toLocaleString()} outings
-        {region.observers !== null &&
-          ` by ${region.observers.toLocaleString()} observers`}
+        count, {region.first_year}–{region.last_year}
+        {!everywhere &&
+          `: ${region.checklists.toLocaleString()} outings${
+            region.observers !== null
+              ? ` by ${region.observers.toLocaleString()} observers`
+              : ''
+          }`}
         . Expect to do worse on a shorter visit and better on a longer one.
       </p>
       <p>
@@ -257,8 +281,12 @@ function HowToRead({ region }: { region: SpeciesMapRegion }) {
         far more often than newcomers on their own at the same hotspots in the
         same month. It only shows when that gap is large and too consistent to
         be chance. The two figures at a hotspot are estimates. 🦄 marks a bird
-        recorded here in only one or two of the years covered. ⚠ marks a
+        recorded in a region in only one or two of the years covered. ⚠ marks a
         hotspot whose reports are old, or mostly one person’s.
+      </p>
+      <p>
+        With several regions on the map, ★ and 🦄 only show when they are true
+        of every one of them that has the bird.
       </p>
       <p>
         Owls and nightjars are mapped from outings that started after 6 pm. A
@@ -289,6 +317,9 @@ export function SpeciesPicker({
   missing,
   place,
   onRegion,
+  locked,
+  onLock,
+  everywhere,
 }: Pick<
   SpeciesPanelProps,
   | 'options'
@@ -300,6 +331,9 @@ export function SpeciesPicker({
   | 'missing'
   | 'place'
   | 'onRegion'
+  | 'locked'
+  | 'onLock'
+  | 'everywhere'
 >) {
   // only the species that are special to this region: endemics and small-range birds
   const [specialOnly, setSpecialOnly] = useState(false);
@@ -320,12 +354,40 @@ export function SpeciesPicker({
         <p className="species-place" aria-live="polite">
           {place.region
             ? placeTrail(place)
-            : `No data here yet · showing ${region.name}`}
+            : everywhere
+              ? 'No data here yet'
+              : `No data here yet · showing ${region.name}`}
         </p>
+      )}
+      {region && index.regions.length > 1 && (
+        <div className="species-lock">
+          <span>
+            {locked
+              ? `Only ${region.name}`
+              : everywhere
+                ? 'All regions'
+                : `${region.name}`}
+          </span>
+          <button
+            type="button"
+            className={locked ? 'selected' : ''}
+            aria-pressed={locked}
+            aria-label={`Lock to ${region.name}`}
+            title={
+              locked
+                ? 'Let the list follow the map again'
+                : `Keep the list to ${region.name} while you move the map`
+            }
+            onClick={onLock}
+          >
+            {locked ? '🔒 Unlock' : `🔓 Lock to ${region.name}`}
+          </button>
+        </div>
       )}
       {region && missing && (
         <p className="species-missing" role="status">
-          No records of {missing} in {region.name}.
+          No records of {missing}{' '}
+          {everywhere ? 'on this part of the map' : `in ${region.name}`}.
         </p>
       )}
       <Autocomplete
@@ -339,7 +401,8 @@ export function SpeciesPicker({
         isOptionEqualToValue={(a, b) => a.code === b.code}
         filterOptions={(all, state) => {
           const q = state.inputValue.trim().toLowerCase();
-          if (!q) return all;
+          // the whole world has ten thousand: nobody scrolls that far, and it is slow to draw
+          if (!q) return all.slice(0, MOST_LISTED);
           return all.filter(
             (o) =>
               o.name.toLowerCase().includes(q) ||
@@ -352,7 +415,12 @@ export function SpeciesPicker({
               <span>
                 {o.name}
                 {speciesTag(o) && (
-                  <span className="species-option-tag">{speciesTag(o)}</span>
+                  <span
+                    className="species-option-tag"
+                    title={endemicSentence(o.endemic, index.regions)}
+                  >
+                    {speciesTag(o)}
+                  </span>
                 )}
               </span>
               <span className="species-option-share">
@@ -395,6 +463,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   const [expanded, setExpanded] = useState(false);
   // list the whole region's places even when the user is looking at one part of it
   const [listAll, setListAll] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useSheetHeight(sheetRef);
 
   if (region === undefined) {
     return (
@@ -416,7 +486,11 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
     );
   }
 
-  const { areas } = props;
+  const { everywhere: byView } = props;
+  // from far out a view has squares and no pins: the list is of what the map shows
+  const areas = props.areas || (byView && props.squares);
+  // what the numbers are about
+  const subject = byView ? 'this part of the map' : region.name;
   const listCell =
     (response: SpeciesCellsResponse) =>
     (cell: SpeciesCell): ListedPlace => ({
@@ -431,6 +505,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   const listHotspot = (hotspot: SpeciesHotspot): ListedPlace => ({
     id: hotspot.id,
     name: hotspot.name,
+    country:
+      props.flags && hotspot.region ? countryOf(hotspot.region) : undefined,
     detail: outingsDetail(hotspot),
     split:
       hotspot.by_experience &&
@@ -467,8 +543,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   const everywhere = list(null);
   const here = props.view ? list(props.view) : everywhere;
   // a choice between here and everywhere only means something when they differ
-  const canNarrow = !!here && !!everywhere && here.total < everywhere.total;
-  const places = listAll || !canNarrow ? everywhere : here;
+  const canNarrow =
+    !byView && !!here && !!everywhere && here.total < everywhere.total;
+  const places = byView ? here : listAll || !canNarrow ? everywhere : here;
   const placeCount = places?.total ?? 0;
   const kind = areas ? 'area' : 'hotspot';
   // a country's list stops at what the backend sends
@@ -478,12 +555,16 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
   const unranked = areas
     ? // big squares hide how many small ones have too little data
       data && (data.scale ?? 1) === 1
-      ? data.cells.filter((c) => c.found > 0 && c.rank === undefined).length
+      ? cellsInView(data, byView ? props.view : null).filter(
+          (c) => c.found > 0 && c.rank === undefined
+        ).length
       : 0
     : capped
       ? 0
-      : (props.hotspots?.hotspots.filter((h) => h.rank === undefined).length ??
-        0);
+      : hotspotsInView(
+          props.hotspots?.hotspots ?? [],
+          byView ? props.view : null
+        ).filter((h) => h.rank === undefined).length;
   const shownPeriod = data?.period ?? selected?.period ?? 'day';
 
   const copyLink = async () => {
@@ -498,6 +579,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
 
   return (
     <div
+      ref={sheetRef}
       className={`right-species-bar species-panel${
         selected && !expanded ? ' collapsed' : ''
       }`}
@@ -518,6 +600,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           missing={props.missing}
           place={props.place}
           onRegion={props.onRegion}
+          locked={props.locked}
+          onLock={props.onLock}
+          everywhere={byView}
         />
       </div>
 
@@ -539,8 +624,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             <span>
               {data ? (
                 <>
-                  <strong>{formatPercent(data.totals.frequency)}</strong> in{' '}
-                  {region.name}
+                  <strong>{formatPercent(data.totals.frequency)}</strong>{' '}
+                  {byView ? 'of outings here' : `in ${region.name}`}
                   {placeCount > 0
                     ? ` · ${placeCount.toLocaleString()}${more} ${kind}${placeCount === 1 ? '' : 's'}${canNarrow && !listAll ? ' here' : ''}`
                     : ''}
@@ -561,7 +646,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           <label className="species-special">
             <input
               type="checkbox"
-              checked={areas}
+              checked={props.areas}
               onChange={(e) => props.onAreas(e.target.checked)}
             />
             Likely areas, not just hotspots
@@ -617,7 +702,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
             >
               {[
                 endemicSentence(
-                  data.species.endemic ?? selected.endemic,
+                  byView
+                    ? selected.endemic
+                    : (data.species.endemic ?? selected.endemic),
                   props.index.regions
                 ),
                 experienceSentence(selected.experience),
@@ -631,8 +718,9 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                 ))}
               <p className="species-summary">
                 <strong>{formatPercent(data.totals.frequency)}</strong> of{' '}
-                {data.period === 'night' ? 'after-dark ' : ''}outings in{' '}
-                {region.name} report it ({monthWindowLabel(data.months)}
+                {data.period === 'night' ? 'after-dark ' : ''}outings{' '}
+                {byView ? 'on' : 'in'} {subject} report it (
+                {monthWindowLabel(data.months)}
                 ).
                 {data.period === 'night' && period === 'auto' && (
                   <>
@@ -678,8 +766,8 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                 </p>
               ) : !places || placeCount === 0 ? (
                 <p className="species-hint">
-                  {data.totals.cells_found === 0
-                    ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month.`
+                  {data.totals.found === 0
+                    ? `No standard outing reported it ${monthWindowLabel(data.months) === 'all year' ? '' : `in ${monthWindowLabel(data.months)}`}. Try another month${byView ? ', or zoom out' : ''}.`
                     : areas
                       ? 'It was found in a few places, but none with enough outings to rank. The faint squares show where.'
                       : props.hotspotsFailed || !props.hotspots?.available
@@ -718,6 +806,16 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
                           <span className="species-list-rank">{i + 1}</span>
                           <span className="species-list-body">
                             <span className="species-list-name">
+                              {place.country && (
+                                <span
+                                  role="img"
+                                  className="species-list-flag"
+                                  aria-label={`In ${placeName(place.country)}:`}
+                                  title={placeName(place.country)}
+                                >
+                                  {countryFlag(place.country) || place.country}
+                                </span>
+                              )}
                               {place.name}
                             </span>
                             <span className="species-list-detail">
@@ -756,7 +854,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
           <div className="species-detail">
             <Legend
               darkest={props.drawn ? darkestShare(props.drawn) : 1}
-              areas={areas}
+              areas={props.areas}
               squares={props.squares}
               capped={capped && props.drawnHotspots === props.hotspots}
               old={!!props.drawnHotspots?.hotspots.some((h) => h.old)}
@@ -768,7 +866,7 @@ export function SpeciesPanel(props: SpeciesPanelProps) {
         </>
       )}
       <div className="species-detail">
-        <HowToRead region={region} />
+        <HowToRead region={region} everywhere={props.everywhere} />
       </div>
     </div>
   );

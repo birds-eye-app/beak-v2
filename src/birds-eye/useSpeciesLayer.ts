@@ -1,6 +1,10 @@
 // cspell:ignore moveend unproject
 // State for the "Find a species" layer: which region / species / month is chosen, the data for
 // it, and keeping the map, the side panel and the address bar in step with each other.
+//
+// Unlocked, the map is in charge: what it shows is what the list, the numbers and the menu of
+// species are about, across regions (useSpeciesView). Locked, they stay with one region wherever
+// the map goes. A backend that cannot answer for a piece of the map gets the region under it.
 import { Map } from 'mapbox-gl';
 import {
   MutableRefObject,
@@ -33,6 +37,7 @@ import {
   buildSpeciesLink,
   cellId,
   cellsInView,
+  countryOf,
   foundBounds,
   MapScale,
   hotspotsInView,
@@ -60,13 +65,20 @@ import {
   regionFrame,
   wrapBounds,
 } from './speciesMap';
+import { useSpeciesView } from './useSpeciesView';
+import type { MapPosition } from './viewLink';
 
 const DEFAULT_REGION = 'PR';
+const NO_SPECIES: SpeciesOption[] = [];
 const NO_REGIONS: RegionIndex = { regions: [], countries: [] };
+const VIEW_DELAY_MS = 150; // after the map stops: a flick or a few clicks on + is one move
 const COUNTY_ZOOM = 8; // the place line names the county from here in
 const RETRY_DELAYS_MS = [2000, 4000, 8000, 16000];
 const UNAVAILABLE =
   'The species map is not available right now. Please try again in a little while.';
+
+const VIEW_FAILED =
+  'Could not load this part of the map. Move it a little to try again.';
 
 export type CellLookup = (
   id: string
@@ -129,6 +141,10 @@ export function useSpeciesLayer({
     undefined
   );
   const [index, setIndex] = useState<RegionIndex>(NO_REGIONS);
+  // a link to a region is a link to all of it: it opens locked
+  const [locked, setLocked] = useState(link.region !== null);
+  const [hasViews, setHasViews] = useState(false);
+  const byView = hasViews && !locked;
   // the country, state or county the user chose last: a map that moves keeps to that level
   const levelRef = useRef<Level>('region');
   // the species the user is after. It stays chosen across a region without it.
@@ -138,8 +154,8 @@ export function useSpeciesLayer({
   const [selected, setSelected] = useState<SpeciesOption | null>(null);
   const [month, setMonth] = useState(link.month);
   const [period, setPeriod] = useState<Period | 'auto'>(link.period);
-  const [data, setData] = useState<SpeciesCellsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [regionData, setData] = useState<SpeciesCellsResponse | null>(null);
+  const [regionLoading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // the "Likely areas" squares at every zoom, instead of hotspots once zoomed in
   const [areas, setAreas] = useState(link.areas);
@@ -227,6 +243,8 @@ export function useSpeciesLayer({
         if (cancelled) return;
         const opened = species.find((s) => s.code === link.species) ?? null;
         setIndex(all);
+        setHasViews(!!meta.views);
+        if (!linked) setLocked(false);
         levelRef.current = levelOf(all, found.code);
         wantedRef.current = opened;
         setOptions(species);
@@ -242,7 +260,7 @@ export function useSpeciesLayer({
 
   // The squares for the current selection.
   useEffect(() => {
-    if (!region || !selected) {
+    if (byView || !region || !selected) {
       setData(null);
       setError(null);
       return;
@@ -266,12 +284,14 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [region, selected, month, period]);
+  }, [byView, region, selected, month, period]);
 
   // How far out the map is decides how big its squares are.
   const [scale, setScale] = useState<MapScale>(1);
   // everything on the map: what to ask for when only a part of a big country is wanted
   const [onScreen, setOnScreen] = useState<Bounds | null>(null);
+  const [clearScreen, setClearScreen] = useState<Bounds | null>(null); // ... and not covered
+  const [position, setPosition] = useState<MapPosition | undefined>(undefined);
   const [zoomLevel, setZoomLevel] = useState(0); // whole zooms: what the pins are thinned by
   useEffect(() => {
     const map = mapRef.current;
@@ -280,11 +300,20 @@ export function useSpeciesLayer({
       setScale(scaleForZoom(map.getZoom()));
       setZoomLevel(Math.floor(map.getZoom()));
       setOnScreen(mapBounds(map));
+      setClearScreen(clearBounds(map));
+      const centre = map.getCenter().wrap();
+      setPosition({ lat: centre.lat, lng: centre.lng, zoom: map.getZoom() });
+    };
+    let timer: number | undefined;
+    const onMove = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(update, VIEW_DELAY_MS);
     };
     update();
-    map.on('moveend', update); // also fires at the end of a zoom
+    map.on('moveend', onMove); // also fires at the end of a zoom
     return () => {
-      map.off('moveend', update);
+      window.clearTimeout(timer);
+      map.off('moveend', onMove);
     };
   }, [mapLoaded, mapRef]);
 
@@ -292,7 +321,9 @@ export function useSpeciesLayer({
   // A common bird in a big country has too many 2 km squares to send, and `data` then has bigger
   // ones than were asked for: zoomed in past those, the map asks for the part it shows.
   // The totals always come from `data`. With hotspots on the map, squares show from far out only.
-  const [mapData, setMapData] = useState<SpeciesCellsResponse | null>(null);
+  const [regionSquares, setMapData] = useState<SpeciesCellsResponse | null>(
+    null
+  );
   const widerRef = useRef(
     new WeakMap<object, Record<number, SpeciesCellsResponse>>()
   );
@@ -302,12 +333,12 @@ export function useSpeciesLayer({
     part: SpeciesCellsResponse;
   } | null>(null);
   const squares = squaresShown(areas, scale);
-  const partial = !!data && scale < (data.scale ?? 1);
+  const partial = !!regionData && scale < (regionData.scale ?? 1);
   useEffect(() => {
-    if (!squares || !data || !partial || !onScreen) return;
+    if (!squares || !regionData || !partial || !onScreen) return;
     const have = partRef.current;
     if (
-      have?.of === data &&
+      have?.of === regionData &&
       have.asked === scale &&
       have.part.bounds &&
       boundsContain(have.part.bounds, onScreen)
@@ -316,51 +347,51 @@ export function useSpeciesLayer({
       return;
     }
     // what is drawn stays until the new part is here, if it is of the same selection
-    if (have?.of !== data) setMapData(data);
+    if (have?.of !== regionData) setMapData(regionData);
     let cancelled = false;
     fetchSpeciesCells(
-      data.region,
-      data.species.code,
-      data.month,
-      data.period,
+      regionData.region,
+      regionData.species.code,
+      regionData.month,
+      regionData.period,
       scale,
       onScreen
     )
       .then((part) => {
         if (cancelled) return;
-        partRef.current = { of: data, asked: scale, part };
+        partRef.current = { of: regionData, asked: scale, part };
         setMapData(part);
       })
       .catch((e) => {
         console.error('Squares for this part failed:', e);
-        if (!cancelled) setMapData(data);
+        if (!cancelled) setMapData(regionData);
       });
     return () => {
       cancelled = true;
     };
-  }, [squares, data, partial, scale, onScreen]);
+  }, [squares, regionData, partial, scale, onScreen]);
   useEffect(() => {
     if (!squares) {
       setMapData(null); // nothing to fetch for them
       return;
     }
     if (partial) return;
-    if (!data || scale === (data.scale ?? 1)) {
-      setMapData(data);
+    if (!regionData || scale === (regionData.scale ?? 1)) {
+      setMapData(regionData);
       return;
     }
-    const cache = widerRef.current.get(data) ?? {};
-    widerRef.current.set(data, cache);
+    const cache = widerRef.current.get(regionData) ?? {};
+    widerRef.current.set(regionData, cache);
     if (cache[scale]) {
       setMapData(cache[scale]);
       return;
     }
     let cancelled = false;
     fetchSpeciesCells(
-      data.region,
-      data.species.code,
-      data.month,
-      data.period,
+      regionData.region,
+      regionData.species.code,
+      regionData.month,
+      regionData.period,
       scale
     )
       .then((wider) => {
@@ -370,27 +401,57 @@ export function useSpeciesLayer({
       .catch((e) => {
         // the 2 km squares are still a correct map, only a hard one to read from here
         console.error('Wider squares failed:', e);
-        if (!cancelled) setMapData(data);
+        if (!cancelled) setMapData(regionData);
       });
     return () => {
       cancelled = true;
     };
-  }, [squares, data, scale, partial]);
+  }, [squares, regionData, scale, partial]);
+
+  // Unlocked: the same for what is on the map, across regions.
+  const viewPeriod = period === 'auto' ? (selected?.period ?? 'day') : period;
+  const inView = useSpeciesView({
+    on: active && byView && !!region,
+    species: selected?.code ?? null,
+    month,
+    period: viewPeriod,
+    screen: onScreen,
+    view: clearScreen,
+    zoom: zoomLevel,
+    scale,
+    squares,
+    pins: scale < 25 && (!areas || scale === 1),
+  });
+  const viewData = useMemo(
+    () =>
+      inView.totals && {
+        ...inView.totals,
+        cells: inView.drawn?.cells ?? [],
+        cell_deg: inView.drawn?.cell_deg ?? inView.totals.cell_deg,
+        scale: inView.drawn?.scale ?? 1,
+      },
+    [inView.totals, inView.drawn]
+  );
+  const data = byView ? viewData : regionData;
+  const mapData = byView ? inView.drawn : regionSquares;
+  const selection = byView
+    ? [selected?.code, month, viewPeriod].join('/')
+    : regionData;
 
   // Data -> map. Also runs when the map is (re)created, so a new map gets the current data.
   // Cards are closed when the selection changes, not when only the size of the squares does:
   // picking a place from the list zooms in, and its card has to survive that.
-  const shownSelectionRef = useRef<SpeciesCellsResponse | null>(null);
+  const shownSelectionRef = useRef<SpeciesCellsResponse | string | null>(null);
   useEffect(() => {
     dataRef.current = mapData;
     lookupRef.current = Object.fromEntries(
       (mapData?.cells ?? []).map((cell) => [cellId(cell), cell])
     );
     if (!mapLoaded || !mapRef.current) return;
-    if (shownSelectionRef.current !== data) controllerRef.current?.clear();
-    shownSelectionRef.current = data;
+    if (shownSelectionRef.current !== selection) controllerRef.current?.clear();
+    shownSelectionRef.current = selection;
     setSpeciesData(mapRef.current, mapData);
-  }, [mapData, data, mapLoaded, mapRef, controllerRef]);
+  }, [mapData, selection, mapLoaded, mapRef, controllerRef]);
 
   const framedRef = useRef<Map | undefined>(undefined);
   const framedRegionRef = useRef<string | undefined>(undefined);
@@ -466,14 +527,13 @@ export function useSpeciesLayer({
   // The hotspots for the current selection, asked for alongside its squares. With the squares on
   // they wait for the zoom where they get pins. A country can have more than the backend sends:
   // zoomed in, the map then asks for the part it shows.
-  const [hotspots, setHotspots] = useState<SpeciesHotspotsResponse | null>(
-    null
-  );
+  const [regionHotspots, setHotspots] =
+    useState<SpeciesHotspotsResponse | null>(null);
   const [hotspotsPart, setHotspotsPart] =
     useState<SpeciesHotspotsResponse | null>(null);
-  const [hotspotsFailed, setHotspotsFailed] = useState(false);
+  const [regionFailed, setHotspotsFailed] = useState(false);
   const hotspotsKey =
-    region && selected
+    !byView && region && selected
       ? [region.code, selected.code, month, period].join('/')
       : null;
   const wantsHotspots = !areas || scale === 1;
@@ -501,9 +561,9 @@ export function useSpeciesLayer({
         setHotspotsFailed(true);
       });
   }, [region, selected, month, period, hotspotsKey, wantsHotspots]);
-  const hotspotsCapped = (hotspots?.hotspots.length ?? 0) >= MAX_HOTSPOTS;
+  const hotspotsCapped = (regionHotspots?.hotspots.length ?? 0) >= MAX_HOTSPOTS;
   useEffect(() => {
-    if (!hotspots || !hotspotsCapped || !onScreen) return;
+    if (!regionHotspots || !hotspotsCapped || !onScreen) return;
     if (scale > 5) {
       setHotspotsPart(null); // most of the country: the best of all of it
       return;
@@ -513,10 +573,10 @@ export function useSpeciesLayer({
     }
     let cancelled = false;
     fetchSpeciesHotspots(
-      hotspots.region,
-      hotspots.species,
-      hotspots.month,
-      hotspots.period,
+      regionHotspots.region,
+      regionHotspots.species,
+      regionHotspots.month,
+      regionHotspots.period,
       onScreen
     )
       .then((part) => {
@@ -526,8 +586,15 @@ export function useSpeciesLayer({
     return () => {
       cancelled = true;
     };
-  }, [hotspots, hotspotsCapped, hotspotsPart, scale, onScreen]);
-  const drawnHotspots = hotspotsPart ?? hotspots;
+  }, [regionHotspots, hotspotsCapped, hotspotsPart, scale, onScreen]);
+  const hotspots = byView ? inView.hotspots : regionHotspots;
+  const hotspotsFailed = byView ? inView.hotspotsFailed : regionFailed;
+  const drawnHotspots = byView ? inView.hotspots : (hotspotsPart ?? hotspots);
+  // what the lists are about: unlocked, always what is on the map
+  const listed = byView ? clearScreen : view;
+  // which countries are on the map: with more than one, a hotspot says which it is in
+  const flags =
+    byView && new Set((inView.menu?.regions ?? []).map(countryOf)).size > 1;
   const drawnZooms = useMemo(
     () => pinZooms(drawnHotspots?.hotspots ?? []),
     [drawnHotspots]
@@ -538,8 +605,8 @@ export function useSpeciesLayer({
     const hidden = drawnHotspots.hotspots.filter(
       (_, i) => !pinDrawn(drawnZooms[i], zoomLevel)
     );
-    return hotspotsInView(hidden, view).length > 0;
-  }, [areas, squares, drawnHotspots, drawnZooms, zoomLevel, view]);
+    return hotspotsInView(hidden, listed).length > 0;
+  }, [areas, squares, drawnHotspots, drawnZooms, zoomLevel, listed]);
   const speciesName = selected?.name;
   const release = region?.release;
   useEffect(() => {
@@ -553,9 +620,18 @@ export function useSpeciesLayer({
         period: drawnHotspots?.period ?? 'day',
         month: drawnHotspots?.month ?? 0,
         release: release ?? '',
+        flags,
       }
     );
-  }, [drawnHotspots, drawnZooms, speciesName, release, mapLoaded, mapRef]);
+  }, [
+    drawnHotspots,
+    drawnZooms,
+    speciesName,
+    release,
+    flags,
+    mapLoaded,
+    mapRef,
+  ]);
 
   // Which of the two the map shows, where the zoom leaves a choice. Switching closes the card of
   // the one that goes away.
@@ -565,26 +641,27 @@ export function useSpeciesLayer({
     setSpeciesVisibility(mapRef.current, active, areas);
   }, [active, areas, mapLoaded, mapRef, controllerRef]);
 
-  // Frame where the species is found, once per species, unless it is found in the place the user
-  // is looking at: a coastal bird in a whole state is a few specks otherwise. Changing the month or the time of day keeps the view the user has.
+  // Locked: frame where the species is found, once per species, unless it is found in the place the
+  // user is looking at: a coastal bird in a whole state is a few specks otherwise. Changing the
+  // month or the time of day keeps the view the user has. Unlocked, only the user moves the map.
   const framedSpeciesRef = useRef<string | undefined>(undefined);
   const regionBoxRef = useRef<Bounds | undefined>(undefined);
   regionBoxRef.current = region ? regionFrame(region) : undefined;
   useEffect(() => {
     const map = mapRef.current;
-    if (!active || !mapLoaded || !map || !data) return;
-    const key = `${data.region}/${data.species.code}`;
+    if (!active || !mapLoaded || !map || !regionData) return;
+    const key = `${regionData.region}/${regionData.species.code}`;
     if (framedSpeciesRef.current === key) return;
     framedSpeciesRef.current = key;
     // Someone looking at Oaxaca wants the bird around Oaxaca: stay when it is found there.
     if (
       placedRef.current &&
       map.getZoom() >= COUNTY_ZOOM &&
-      cellsInView(data, clearBounds(map)).some((cell) => cell.found > 0)
+      cellsInView(regionData, clearBounds(map)).some((cell) => cell.found > 0)
     ) {
       return;
     }
-    const bounds = foundBounds(data, regionBoxRef.current);
+    const bounds = foundBounds(regionData, regionBoxRef.current);
     if (!bounds) return;
     pageFramed();
     const [west, south, east, north] = bounds;
@@ -595,7 +672,7 @@ export function useSpeciesLayer({
       ],
       { padding: framePadding(), maxZoom: 11, duration: 600 }
     );
-  }, [active, mapLoaded, data, mapRef]);
+  }, [active, mapLoaded, regionData, mapRef]);
 
   useEffect(() => {
     if (mapLoaded && mapRef.current) {
@@ -608,7 +685,8 @@ export function useSpeciesLayer({
     if (region === undefined) return; // not loaded yet: leave an incoming link alone
     if (!active) return; // another layer is showing: its link is not ours to overwrite
     const search = buildSpeciesLink({
-      region: region?.code ?? null,
+      region: byView ? null : (region?.code ?? null),
+      at: position,
       species: selected?.code ?? null,
       month,
       period,
@@ -621,15 +699,15 @@ export function useSpeciesLayer({
         `${window.location.pathname}${search}${window.location.hash}`
       );
     }
-  }, [active, region, selected, month, period, areas]);
+  }, [active, byView, region, position, selected, month, period, areas]);
 
   // Another region: its own species list. The chosen species carries over when it occurs there.
   // `frame` is false when the region changed because the user moved the map into it: the map is
   // already where they want it, so nothing may move it.
   const changesRef = useRef(0);
   const changeRegion = useCallback(
-    async (code: string, frame = true) => {
-      if (code === region?.code) return;
+    async (code: string, frame = true, again = false) => {
+      if (code === region?.code && !again) return;
       const change = ++changesRef.current; // a later choice wins, whichever answers first
       try {
         const next = await findPlace(index, code);
@@ -657,11 +735,39 @@ export function useSpeciesLayer({
     [index, region, findPlace]
   );
 
-  // The region follows the map. Where the map is centred is looked up after every move, for the
+  const [place, setPlace] = useState<SpeciesPlace | null>(null);
+  // A link to a bird on a piece of the map: only the view's own menu knows the bird.
+  const linkedRef = useRef(link.region ? null : link.species);
+  const menuSpecies = inView.menu?.species;
+  useEffect(() => {
+    const linked = menuSpecies?.find((s) => s.code === linkedRef.current);
+    if (!linked) return;
+    linkedRef.current = null;
+    wantedRef.current = linked;
+    setSelected((now) => now ?? linked);
+  }, [menuSpecies]);
+
+  // The lock: the list and the numbers stay with one region, or go wherever the map goes.
+  const lockTo = useCallback(
+    (code: string, frame: boolean) => {
+      levelRef.current = levelOf(index, code);
+      // the menu of species was the view's until now
+      changeRegion(code, frame, byView).then(() => setLocked(true));
+    },
+    [index, byView, changeRegion]
+  );
+  const unlock = useCallback(() => {
+    levelRef.current = 'region';
+    setLocked(false);
+    setMissing(null);
+    setPeriod('auto');
+    followRef.current = true; // the region under the map takes over
+  }, []);
+
+  // The region follows the map, unless it is locked. Where the map is centred is looked up after every move, for the
   // "Kings · New York · United States" line; when the USER moved it into another mapped region,
   // or asked for a place in one, that region takes over. Moves the page makes itself (framing a
   // region or a species) never switch region: the centre of a frame can lie outside an oddly shaped region.
-  const [place, setPlace] = useState<SpeciesPlace | null>(null);
   useEffect(() => {
     const map = mapRef.current;
     if (!active || !mapLoaded || !map || !region) return;
@@ -686,7 +792,13 @@ export function useSpeciesLayer({
             map.getZoom() < COUNTY_ZOOM ? { ...found, area: null } : found
           );
           const code = codeAtLevel(index, found, levelRef.current);
-          if (follow && code && code !== region.code) {
+          if (!follow || locked || !code || code === region.code) return;
+          const under = findRegion(index, code);
+          if (byView && under) {
+            // only the name on the lock: the lists are about the map, not about the region
+            framedRegionRef.current = code;
+            setRegion(under);
+          } else {
             changeRegion(code, false);
           }
         })
@@ -707,25 +819,39 @@ export function useSpeciesLayer({
       window.clearTimeout(timer);
       map.off('moveend', onMove);
     };
-  }, [active, mapLoaded, region, index, mapRef, changeRegion]);
+  }, [active, mapLoaded, region, index, locked, byView, mapRef, changeRegion]);
+
+  // The chosen bird stays chosen where the map shows none: moving on may bring it back. What is
+  // said about it is what holds for the regions on the map.
+  const here =
+    byView && selected
+      ? inView.menu?.species.find((s) => s.code === selected.code)
+      : undefined;
+  const shownSelected = here ?? selected;
+  const missingHere =
+    selected && inView.menu && inView.menuCurrent && !here
+      ? selected.name
+      : null;
 
   const panelProps: SpeciesPanelProps = {
     region,
     index,
     areasOf,
     place,
-    onRegion: (code) => {
-      levelRef.current = levelOf(index, code);
-      changeRegion(code);
-    },
+    onRegion: (code) => lockTo(code, true),
+    locked,
+    onLock: () => (locked ? unlock() : region && lockTo(region.code, false)),
+    everywhere: byView,
+    flags,
     onRetry: () => {
       setError(null);
       setRegion(undefined); // back to loading: the fetch effect runs again
     },
-    options,
-    selected,
-    missing,
+    options: byView ? (inView.menu?.species ?? NO_SPECIES) : options,
+    selected: shownSelected,
+    missing: byView ? missingHere : missing,
     onSelect: (species) => {
+      linkedRef.current = null;
       wantedRef.current = species;
       setMissing(null);
       setSelected(species);
@@ -737,9 +863,9 @@ export function useSpeciesLayer({
     period,
     onPeriod: setPeriod,
     data,
-    view,
-    loading,
-    error,
+    view: listed,
+    loading: byView ? inView.loading : regionLoading,
+    error: byView && inView.failed ? VIEW_FAILED : error,
     areas,
     squares,
     onAreas: setAreas,
