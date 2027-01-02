@@ -1039,7 +1039,8 @@ select.species-region {
 /* the panel on the right is 300px wide: do not run on underneath it */
 @media only screen and (min-width: 768px) {
   .topBar {
-    max-width: calc(100vw - 348px);
+    /* nor stretch over the map to fit its longest line */
+    max-width: min(540px, calc(100vw - 348px));
     box-sizing: border-box;
   }
 }

@@ -15,6 +15,7 @@ import {
   formatPercent,
   MONTH_NAMES,
   monthWindow,
+  outingsSince,
   speciesTag,
 } from './speciesMap';
 
@@ -62,8 +63,7 @@ export function HotspotBirdsDialog({
         {speciesTag(bird) && <small>{speciesTag(bird)}</small>}
         {bird.old && (
           <small>
-            Last in {bird.old.last}, none on the next{' '}
-            {bird.old.checklists_since.toLocaleString()} outings
+            Last in {bird.old.last}, {outingsSince(bird.old.checklists_since)}
           </small>
         )}
       </span>

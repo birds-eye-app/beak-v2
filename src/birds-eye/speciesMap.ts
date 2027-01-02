@@ -333,6 +333,18 @@ export const monthWindow = (month: number) => {
   return `${name(month - 2)}–${name(month)}`;
 };
 
+const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/**
+ * What the outings after an old report's last season showed. There may be none at all: people
+ * stop visiting once a stray bird has left.
+ */
+export function outingsSince(outings: number, when = ''): string {
+  const window = when ? ` ${when}` : '';
+  if (!outings) return `no${window} outings here in later years`;
+  return `none on the next ${outings.toLocaleString()}${window} ${outings === 1 ? 'outing' : 'outings'}`;
+}
+
 /**
  * What to warn about at a hotspot, in words. The data ends months ago, so an old report is always
  * given with that date: it says what happened up to then and never that the bird is gone.
@@ -346,7 +358,7 @@ export function hotspotWarnings(
   if (h.old) {
     const when = monthWindow(month);
     out.push(
-      `Last reported here in ${when ? `${when} ` : ''}${h.old.last}. None on the next ${h.old.checklists_since.toLocaleString()}${when ? ` ${when}` : ''} outings, in data up to ${dataEnd(release)}.`
+      `Last reported here in ${when ? `${when} ` : ''}${h.old.last}. ${sentence(outingsSince(h.old.checklists_since, when))}, in data up to ${dataEnd(release)}.`
     );
   }
   if (h.one_birder) {

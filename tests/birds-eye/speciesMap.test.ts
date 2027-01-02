@@ -418,6 +418,17 @@ describe('hotspot pins', () => {
         'relJul-2026'
       )[0]
     ).toContain('Last reported here in 2023. None on the next 146 outings,');
+    const since = (checklists_since: number, month: number) =>
+      hotspotWarnings(
+        { ...old, old: { ...old.old, checklists_since } },
+        month,
+        'relNov-2026'
+      )[0];
+    expect(since(0, 12)).toBe(
+      'Last reported here in Nov–Jan 2022–23. No Nov–Jan outings here in later years, in data up to November 2026.'
+    );
+    expect(since(0, 0)).toContain('No outings here in later years, in data');
+    expect(since(1, 12)).toContain('None on the next 1 Nov–Jan outing, in');
     expect(hotspotWarnings({ found: 7, one_birder: 7 }, 1, '')).toEqual([
       'One birder made all 7 reports.',
     ]);

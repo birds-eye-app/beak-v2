@@ -235,6 +235,16 @@ export function outdatedSpecies(
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * The day whose lists count when planning for `month` (1-12): today, or a day in that month. So
+ * likely birds for May are compared with the May list and not with this month's.
+ */
+export function listDay(month: number, today = new Date()): Date {
+  return !month || month === today.getMonth() + 1
+    ? today
+    : new Date(today.getFullYear(), month - 1, 1);
+}
+
 /** Does a sighting on `date` belong on this kind of list today? */
 function onList(kind: ListKind, date: string, today: Date): boolean {
   switch (kind) {

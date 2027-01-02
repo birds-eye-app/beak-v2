@@ -146,8 +146,8 @@ export function LikelyPanel({
         </>
       )}
       <p className="species-citation">
-        Shares of past outings, from eBird data that ends months ago: for what
-        is around today, switch to Realtime.
+        Shares of outings in past years, not live sightings: for what is around
+        today, switch to Realtime.
         {capped && ' Showing the busiest hotspots in view: zoom in for more.'}
       </p>
     </div>
