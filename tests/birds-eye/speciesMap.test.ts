@@ -657,6 +657,19 @@ describe('placeTrail', () => {
   });
 });
 
+describe('fetchSpeciesPlace', () => {
+  it('asks on the grid that the backend knows borders by', async () => {
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue({ ok: true, json: async () => ({}) } as never);
+    // Yuma, across the river from California
+    await fetchSpeciesPlace(32.7253, -114.6244);
+    const url = String(fetched.mock.calls[0][0]);
+    fetched.mockRestore();
+    expect(url).toMatch(/latitude=32\.725&longitude=-114\.62[05]/);
+  });
+});
+
 describe('placeReachKm', () => {
   it('looks further for data the further out the map is', () => {
     expect(placeReachKm(12, 40)).toBe(0); // streets: the backend's own short reach
@@ -753,18 +766,5 @@ describe('the date line', () => {
     expect(boundsContain([170, 0, -170, 10], [175, 1, -175, 9])).toBe(true);
     expect(boundsContain([170, 0, -170, 10], [160, 1, -175, 9])).toBe(false);
     expect(boundsContain([-180, -90, 180, 90], [170, 0, -170, 10])).toBe(true);
-  });
-});
-
-describe('fetchSpeciesPlace', () => {
-  it('asks on the grid that the backend knows borders by', async () => {
-    const fetched = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue({ ok: true, json: async () => ({}) } as never);
-    // Yuma, across the river from California
-    await fetchSpeciesPlace(32.7253, -114.6244);
-    const url = String(fetched.mock.calls[0][0]);
-    fetched.mockRestore();
-    expect(url).toMatch(/latitude=32\.725&longitude=-114\.62[05]/);
   });
 });
