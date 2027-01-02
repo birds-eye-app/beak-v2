@@ -32,6 +32,7 @@ import {
   goToPlace,
   TO_PLACE,
 } from './placeSearch';
+import { PhoneSheet } from './PhoneSheet';
 import { MapStart, useSpeciesLayer } from './useSpeciesLayer';
 import { WaitAndUploadModal } from './WaitAndUploadModal';
 import {
@@ -264,6 +265,8 @@ const HotspotsList = ({
   onHotspotClick,
   onHotspotHover,
   hoveredHotspotId,
+  open,
+  onToggle,
 }: {
   /** the hotspots in view */
   hotspots: BusyHotspot[];
@@ -273,6 +276,9 @@ const HotspotsList = ({
   onHotspotClick?: (hotspot: BusyHotspot) => void;
   onHotspotHover?: (hotspot: BusyHotspot | null) => void;
   hoveredHotspotId?: string | null;
+  /** phones: whether the list is unfolded */
+  open: boolean;
+  onToggle: () => void;
 }) => {
   if (hotspots.length === 0) {
     return null;
@@ -281,8 +287,21 @@ const HotspotsList = ({
   const isDiversity = layer === RootLayerIDs.LikelyCommonSpecies;
 
   return (
-    <div className="right-species-bar">
-      <h3>
+    <PhoneSheet
+      open={open}
+      onToggle={onToggle}
+      summary={
+        <>
+          <strong>
+            {capped && 'Top '}
+            {hotspots.length.toLocaleString()}{' '}
+            {hotspots.length === 1 ? 'hotspot' : 'hotspots'}
+          </strong>{' '}
+          in {monthWindow(month)}
+        </>
+      }
+    >
+      <h3 className="desktop-only">
         {isDiversity ? 'Species diversity' : 'Popular hotspots'} in{' '}
         {monthWindow(month)}
       </h3>
@@ -351,7 +370,7 @@ const HotspotsList = ({
           );
         })}
       </div>
-    </div>
+    </PhoneSheet>
   );
 };
 
@@ -491,10 +510,10 @@ export function BirdMap() {
   });
   const [showLoading, setShowLoading] = useState(false);
   const [showMore, setShowMore] = useState(false);
-  // phones: the settings and the list of Targets start folded, so that the map has the screen
+  // phones: the lists, and the settings of Targets, start folded, so that the map has the screen
   const [targetSettingsOpen, setTargetSettingsOpen] = useState(false);
-  const [targetListOpen, setTargetListOpen] = useState(false);
-  const toggleTargetList = () => setTargetListOpen((v) => !v);
+  const [listOpen, setListOpen] = useState(false);
+  const toggleList = () => setListOpen((v) => !v);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState<SpeciesFilter>('all');
   const [visibleSpecies, setVisibleSpecies] = useState<Lifer[]>([]);
@@ -1198,6 +1217,7 @@ export function BirdMap() {
   }, []);
 
   const handleHotspotClick = useCallback((hotspot: BusyHotspot) => {
+    setListOpen(false); // phones: the list would cover the place it goes to
     mapRef.current?.flyTo({
       center: [hotspot.lon, hotspot.lat],
       zoom: 14,
@@ -1494,8 +1514,8 @@ export function BirdMap() {
           capped={likely.capped}
           chosen={shownBird}
           onChoose={setChosenBird}
-          open={targetListOpen}
-          onToggle={toggleTargetList}
+          open={listOpen}
+          onToggle={toggleList}
           onOpen={(hotspot) =>
             setOpenHotspot({ hotspot, month: selectedMonth })
           }
@@ -1519,8 +1539,8 @@ export function BirdMap() {
           <SpeciesSelectionList
             filter={speciesFilter}
             tags={speciesTags}
-            open={targetListOpen}
-            onToggle={toggleTargetList}
+            open={listOpen}
+            onToggle={toggleList}
             visibleSpeciesWithLocation={visibleSpeciesWithLocation}
             onUpdateToCheckedCodes={(checkedCodes) => {
               console.debug(`updating species filter to ${checkedCodes}`);
@@ -1540,6 +1560,8 @@ export function BirdMap() {
           onHotspotClick={handleHotspotClick}
           onHotspotHover={handleHotspotHover}
           hoveredHotspotId={hoveredHotspotId}
+          open={listOpen}
+          onToggle={toggleList}
         />
       )}
     </div>
