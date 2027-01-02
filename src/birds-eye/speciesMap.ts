@@ -413,15 +413,19 @@ export type SpeciesPlace = {
   county?: string | null;
 };
 
-// asked per 0.01 degree (about 1 km): finer would only defeat the caches on the way
+// asked per 0.005 degree (about 500 m), the grid the backend knows borders by: coarser puts
+// towns on a border river on the wrong side, finer would only defeat the caches on the way
+const onPlaceGrid = (degrees: number) =>
+  (Math.round(degrees * 200) / 200).toFixed(3);
+
 export const fetchSpeciesPlace = (
   latitude: number,
   longitude: number,
   reachKm = 0
 ) =>
   getJson<SpeciesPlace>('v1/species_map/locate', {
-    latitude: latitude.toFixed(2),
-    longitude: longitude.toFixed(2),
+    latitude: onPlaceGrid(latitude),
+    longitude: onPlaceGrid(longitude),
     reach_km: reachKm,
   });
 
