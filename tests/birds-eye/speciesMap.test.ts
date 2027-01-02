@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ALL_PINS_ZOOM,
   Bounds,
@@ -18,6 +18,7 @@ import {
   hotspotsToGeoJson,
   hotspotWarnings,
   keyPercent,
+  fetchSpeciesPlace,
   foundBounds,
   parseSpeciesLink,
   pinDrawn,
@@ -655,6 +656,19 @@ describe('placeTrail', () => {
         country_name: 'Mexico',
       })
     ).toBe('Tehuantepec · Oaxaca · Mexico');
+  });
+});
+
+describe('fetchSpeciesPlace', () => {
+  it('asks on the grid that the backend knows borders by', async () => {
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue({ ok: true, json: async () => ({}) } as never);
+    // Yuma, across the river from California
+    await fetchSpeciesPlace(32.7253, -114.6244);
+    const url = String(fetched.mock.calls[0][0]);
+    fetched.mockRestore();
+    expect(url).toMatch(/latitude=32\.725&longitude=-114\.62[05]/);
   });
 });
 
