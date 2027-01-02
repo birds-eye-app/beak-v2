@@ -20,6 +20,9 @@ import {
   keyPercent,
   fetchSpeciesPlace,
   foundBounds,
+  countryFlag,
+  countryOf,
+  growBounds,
   parseSpeciesLink,
   pinDrawn,
   pinZooms,
@@ -44,6 +47,8 @@ import {
   cellPopupHtml,
   hotspotPopupHtml,
 } from '../../src/birds-eye/speciesLayer';
+import { partFor } from '../../src/birds-eye/useSpeciesView';
+import { parseViewLink } from '../../src/birds-eye/viewLink';
 
 const cell = (over: Partial<SpeciesCell> = {}): SpeciesCell => ({
   lat: 17.96,
@@ -299,9 +304,11 @@ describe('endemic markers', () => {
       speciesTag({
         period: 'day',
         experience: { ratio: 2.9, place: 'US-NY' },
-        rarity: { years: [2020], of: 8, first_year: 2019, place: 'US-NY' },
+        rarity: { years: [2020], of: 8, first_year: 2019, place: 'US' },
       })
-    ).toBe('🔭 takes experience or a guide · 🦄 hardly ever reported');
+    ).toBe(
+      '🔭 takes experience or a guide · 🦄 hardly ever reported in the US'
+    );
     // tables from before these existed
     expect(speciesTag({ period: 'day', endemic: null })).toBe('');
   });
@@ -401,6 +408,12 @@ describe('hotspot pins', () => {
       about
     );
     expect(split).toContain('⚠ One birder made 20 of the 33 reports.');
+    // the country only where the map shows more than one
+    const inCanada = { ...hotspot, region: 'CA-ON' };
+    expect(hotspotPopupHtml(inCanada, about)).not.toContain('Canada');
+    expect(hotspotPopupHtml(inCanada, { ...about, flags: true })).toContain(
+      'eBird hotspot · 🇨🇦 Canada'
+    );
     expect(split).toContain('<dd>about 3%</dd>');
     expect(split).toContain('<dd>about 17%</dd>');
     expect(split).not.toContain('Likely range');
@@ -521,6 +534,40 @@ describe('cellsToGeoJson', () => {
   });
 });
 
+describe('a piece of the map', () => {
+  it('grows on every side, also across the date line', () => {
+    expect(growBounds([10, 40, 12, 41], 0.5)).toEqual([9, 39.5, 13, 41.5]);
+    expect(growBounds([178, -20, -178, -16], 0.5)).toEqual([
+      176, -22, -176, -14,
+    ]);
+    expect(growBounds([-150, -60, 150, 80], 1)).toEqual([-180, -90, 180, 90]);
+  });
+
+  it('keeps using a part while the screen is inside it', () => {
+    const part = (of: string, zoom: number, capped: boolean) => ({
+      of,
+      bounds: [0, 0, 10, 10] as [number, number, number, number],
+      zoom,
+      capped,
+      value: 1,
+    });
+    const all = [part('robin', 8, false)];
+    expect(partFor(all, 'robin', [2, 2, 5, 5], 11)).toBe(all[0]);
+    expect(partFor(all, 'robin', [8, 2, 11, 5], 8)).toBeUndefined();
+    expect(partFor(all, 'wren', [2, 2, 5, 5], 8)).toBeUndefined();
+    // only the best were sent: closer in there are more to ask for
+    const best = [part('robin', 8, true)];
+    expect(partFor(best, 'robin', [2, 2, 5, 5], 8)).toBe(best[0]);
+    expect(partFor(best, 'robin', [2, 2, 5, 5], 9)).toBeUndefined();
+  });
+
+  it('has a flag for a country and none for anything else', () => {
+    expect(countryFlag(countryOf('CA-ON'))).toBe('🇨🇦');
+    expect(countryFlag('XX')).toBe('');
+    expect(countryFlag('')).toBe('');
+  });
+});
+
 describe('shareable links', () => {
   it('round-trips a selection and leaves defaults out', () => {
     const link = {
@@ -544,6 +591,27 @@ describe('shareable links', () => {
     const areas = buildSpeciesLink({ ...link, areas: true });
     expect(areas).toContain('&areas=1');
     expect(parseSpeciesLink(areas).areas).toBe(true);
+  });
+
+  it('links to the piece of the map when no region is locked', () => {
+    const link = {
+      region: null,
+      species: 'purtod1',
+      month: 12,
+      period: 'auto' as const,
+      areas: false,
+      at: { lat: 43.105, lng: -79.065, zoom: 12.6 },
+    };
+    const search = buildSpeciesLink(link);
+    expect(search).toBe('?species=purtod1&month=12&at=43.1050,-79.0650,12.6');
+    expect(parseViewLink(search)).toMatchObject({
+      view: undefined,
+      at: link.at,
+    });
+    // a region is framed whole: where the map was says nothing
+    const locked = buildSpeciesLink({ ...link, region: 'US-NY' });
+    expect(locked).not.toContain('at=');
+    expect(parseViewLink(`${locked}&at=1,2,3`).at).toBeUndefined();
   });
 
   it('accepts a county as the region', () => {
