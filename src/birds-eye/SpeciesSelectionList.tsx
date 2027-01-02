@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { SpeciesFilter, VisibleSpeciesWithLocation } from './BirdMap';
+import { PhoneSheet } from './PhoneSheet';
 
 export const SpeciesSelectionList = ({
   visibleSpeciesWithLocation,
   onUpdateToCheckedCodes,
   filter,
   tags,
+  open,
+  onToggle,
 }: {
   /** the filter the map is using, also when this list was closed in between */
   filter: SpeciesFilter;
@@ -13,18 +16,25 @@ export const SpeciesSelectionList = ({
   tags?: Record<string, string>;
   visibleSpeciesWithLocation: VisibleSpeciesWithLocation;
   onUpdateToCheckedCodes: (filter: SpeciesFilter) => void;
+  /** phones: whether the list is unfolded */
+  open: boolean;
+  onToggle: () => void;
 }) => {
   const allCodes = Object.keys(visibleSpeciesWithLocation);
+  const observations = Object.values(visibleSpeciesWithLocation).reduce(
+    (sum, { lifers }) => sum + lifers.length,
+    0
+  );
   const speciesByTaxonomicOrder: {
     [taxonomicOrder: number]: VisibleSpeciesWithLocation;
   } = {};
-  Object.entries(visibleSpeciesWithLocation).forEach(([code, observations]) => {
-    const taxonomicOrder = observations.species.taxonomic_order;
+  Object.entries(visibleSpeciesWithLocation).forEach(([code, info]) => {
+    const taxonomicOrder = info.species.taxonomic_order;
     if (!speciesByTaxonomicOrder[taxonomicOrder]) {
       speciesByTaxonomicOrder[taxonomicOrder] = {};
     }
     if (!speciesByTaxonomicOrder[taxonomicOrder][code]) {
-      speciesByTaxonomicOrder[taxonomicOrder][code] = observations;
+      speciesByTaxonomicOrder[taxonomicOrder][code] = info;
     }
   });
 
@@ -46,7 +56,21 @@ export const SpeciesSelectionList = ({
   };
 
   return (
-    <div className="right-species-bar">
+    <PhoneSheet
+      className="realtime-panel"
+      open={open}
+      onToggle={onToggle}
+      summary={
+        <>
+          <strong>
+            {filter !== 'all' && allCodes.length === 1
+              ? visibleSpeciesWithLocation[allCodes[0]].species.common_name
+              : `${allCodes.length} species`}
+          </strong>
+          {filter === 'all' ? ' reported here' : ' picked from the list'}
+        </>
+      }
+    >
       <div className="checkbox-group">
         <button
           onClick={() =>
@@ -77,13 +101,9 @@ export const SpeciesSelectionList = ({
           Reset
         </button>
       </div>
-      <div>
+      <div className="desktop-only">
         <h2>
-          {allCodes.length} species |{' '}
-          {Object.values(visibleSpeciesWithLocation)
-            .flatMap((x) => x.lifers.length)
-            .reduce((a, b) => a + b, 0)}{' '}
-          observations
+          {allCodes.length} species | {observations} observations
         </h2>
       </div>
       <h3>Species - Observations - Locations</h3>
@@ -148,6 +168,6 @@ export const SpeciesSelectionList = ({
           )
         )}
       </div>
-    </div>
+    </PhoneSheet>
   );
 };
